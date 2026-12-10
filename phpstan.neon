@@ -1,0 +1,13 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    level: 5
+    # Read model casts() methods so enum/datetime casts are typed correctly.
+    parseModelCastsMethod: true
+    paths:
+        - app
+        - database/factories
+        - database/seeders
+        - routes
+        - tests
