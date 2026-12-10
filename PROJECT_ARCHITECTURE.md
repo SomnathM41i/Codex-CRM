@@ -86,6 +86,30 @@ Cron (every minute) → php artisan schedule:run
 3. **No self-service account deletion.** The starter kit's "delete my account" feature was removed. Users are deactivated by administrators and never deleted, so their history keeps its author.
 4. **Frontend build on this PC.** Smart App Control blocks Rollup's newest native binary, so `package.json` overrides `rollup` with the official `@rollup/wasm-node` build. Output is identical; builds are a little slower.
 
+### 3.2 Authentication and authorization as implemented (Phase 2, 2026-12-10)
+
+**Request pipeline (web routes):** `StartSession` → `auth` (where required) → `EnsureAccountActive` → `ResolveTenant` → `SubstituteBindings` → area middleware → controller → Policy. The two custom middleware are in the priority list ahead of route binding, so a blocked account never reaches a bound model and bound tenant models resolve inside the right organization.
+
+| Piece | Responsibility |
+|---|---|
+| `Support/Auth/AccountAccess` | The one rule for "may this account be signed in": active user; for organization staff, an active organization. Used at login and on every request. |
+| Fortify `authenticateUsing` | Login (also the 2FA path). Account-status messages only after a correct password. |
+| `EnsureAccountActive` | Signs out deactivated users and users of suspended organizations on their next request. |
+| `SessionTerminator` + model events | On user deactivation/deletion and organization suspension/termination/deletion (after commit): deletes stored sessions and clears remember-me tokens. |
+| `EnsureOrganizationUser` (`organization`) | Organization routes: organization staff whose tenant context equals their organization. |
+| `EnsurePlatformUser` (`platform`) | `/platform` routes: platform staff; 2FA required when `crm.security.platform_requires_two_factor` (default on). |
+| Spatie `permission:` middleware | Per-route organization permission. |
+| `can:platform.*` | Per-route platform ability (Gates). |
+| `Queries/VisibleLeadsQuery` | The only definition of lead visibility (§5.4, §5.8); fails closed. |
+| `Policies/LeadPolicy` | Record-level abilities built on `VisibleLeadsQuery` + permission; writes denied in a read-only context. |
+
+**Visibility details fixed in implementation:**
+- Rule 2 of §5.8 (open allocation to me) and rules 1 and 3 belong to `leads.view.team`; the telecaller rule belongs to `leads.work`. A user holding both gets the union.
+- Rule 3 uses the teams the user manages **now**: a manager who leaves a team stops seeing its leads; a team's managers keep seeing leads their team handled after the lead moved to another team ([OPEN-6] limits *what* they see inside such leads; that is applied when lead details are built in Phase 5).
+- Telecaller access requires a non-null `expires_at` in the future (telecaller assignments always expire).
+
+**UI:** shared props carry `auth.kind`, `auth.roles`, `auth.permissions`, `auth.platformAbilities` and `organization`; the React navigation filters one central list by them. This is presentation only — every route and record is authorized on the server.
+
 ## 4. Organizations, sales teams, managers, telecallers
 
 ```
@@ -463,7 +487,7 @@ app/
 ├── Events/  Listeners/  Notifications/  Policies/
 ├── Http/Controllers/  Platform/ · Leads/ · Imports/ · Assignments/ · Reviews/ · Followups/ · Teams/ ·
 │                      Users/ · Roles/ · Reports/ · Exports/ · Dashboard/ · Settings/
-├── Http/Middleware/   ResolveTenant, EnsureAccountActive, EnsurePlatformUser, SupportModeReadOnly
+├── Http/Middleware/   ResolveTenant, EnsureAccountActive, EnsureOrganizationUser, EnsurePlatformUser, SupportModeReadOnly
 ├── Http/Requests/  Http/Resources/
 ├── Jobs/              Imports/ · Assignments/ · Followups/ · Exports/ · Maintenance/ · Middleware/WithTenantContext
 ├── Models/            + Concerns/BelongsToOrganization, Scopes/OrganizationScope

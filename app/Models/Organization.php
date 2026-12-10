@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\OrganizationStatus;
+use App\Support\Auth\SessionTerminator;
 use Database\Factories\OrganizationFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 
 /**
  * A tenant (client company). Organizations are platform data: this model is not itself
@@ -26,6 +28,31 @@ class Organization extends Model
         'business_type_id', 'name', 'code', 'email', 'phone', 'address',
         'timezone', 'default_country', 'settings',
     ];
+
+    protected static function booted(): void
+    {
+        // Suspending, terminating or removing an organization signs all of its users out.
+        static::updated(function (Organization $organization): void {
+            if ($organization->wasChanged('status') && ! $organization->isActive()) {
+                $organization->terminateUserSessionsAfterCommit();
+            }
+        });
+
+        static::deleted(fn (Organization $organization) => $organization->terminateUserSessionsAfterCommit());
+    }
+
+    private function terminateUserSessionsAfterCommit(): void
+    {
+        $organizationId = (int) $this->getKey();
+
+        DB::afterCommit(function () use ($organizationId): void {
+            // Explicit organization filter, independent of whatever tenant context is current.
+            $userIds = DB::table('users')->where('organization_id', $organizationId)->pluck('id')
+                ->map(fn ($id) => (int) $id)->values()->all();
+
+            app(SessionTerminator::class)->forUsers($userIds);
+        });
+    }
 
     protected function casts(): array
     {

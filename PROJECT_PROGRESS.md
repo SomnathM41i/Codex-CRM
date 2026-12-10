@@ -1,8 +1,8 @@
 # Codex CRM – Project Progress
 
 **Last updated:** 2026-12-10
-**Current phase:** Phase 1 – Foundation ✅ complete, **awaiting review before Phase 2**
-**Next phase:** Phase 2 – Authentication & permissions
+**Current phase:** Phase 2 – Authentication & permissions ✅ complete, **awaiting review before Phase 3**
+**Next phase:** Phase 3 – Organizations, users, roles, sales teams, lead configuration
 
 ---
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | 0 | Project inspection, architecture, ER diagram, decisions | ✅ Done — architecture revision 2 approved 2026-12-10 |
 | 1 | Environment, scaffold, tenancy core, all migrations/models/enums, permission catalogue, audit + timeline writers, provisioning, seeders, tests | ✅ Done 2026-12-10 |
-| 2 | Auth (Fortify, active-account checks, session kill on deactivation), RBAC policies, platform area, role-aware navigation | Pending |
+| 2 | Auth (Fortify, active-account checks, session kill on deactivation), RBAC policies, platform area, role-aware navigation | ✅ Done 2026-12-10 |
 | 3 | Organization management (platform), users, custom roles, sales teams & membership history, lead configuration, custom field definitions | Pending |
 | 4 | Bulk import (reader benchmark first; mapping incl. custom fields, validation, duplicates, preview, chunked jobs, reports) | Pending |
 | 5 | Lead management (list, filters incl. custom fields, details, status/temperature, timeline, correction requests) | Pending |
@@ -23,6 +23,47 @@
 | 10 | Notifications (database + mail, polling), platform support mode | Pending |
 | 11 | Hardening: tenant-isolation sweep, permission tests, load test | Pending |
 | 12 | Shared-hosting deployment package, cron setup, runbook | Pending |
+
+---
+
+## Phase 2 – what was delivered (2026-12-10)
+
+### Account rules (login and every request)
+- `App\Support\Auth\AccountAccess::denialReason()` — the single rule: user must be active; organization users also need an active (not suspended / terminated / deleted) organization. Platform users have no organization check.
+- **Login:** Fortify `authenticateUsing` (also used by the two-factor path). The "deactivated" / "suspended" message is shown only after a correct password, so it cannot be used to probe accounts; wrong passwords get the generic error. Passwords are rehashed when the hashing cost changes.
+- **Every request:** `EnsureAccountActive` (web group, runs before route-model binding) signs out a deactivated user or a suspended organization's users immediately, even on sessions already open.
+- **Session kill:** `SessionTerminator` deletes stored sessions (database driver) and clears "remember me" tokens. Triggered automatically, after commit, when a user's status becomes inactive or the user is deleted, and for all users of an organization whose status becomes non-active or that is deleted.
+- **Last login:** `RecordSuccessfulLogin` listener stores `last_login_at` / `last_login_ip` (also for "remember me" logins; not for accounts about to be rejected).
+
+### Two areas
+- **Organization area** (`routes/organization.php`): `auth` + `organization` (`EnsureOrganizationUser`: organization staff whose tenant context is their own organization) + `permission:…` (Spatie middleware, per route). Empty for now; screens arrive from Phase 3.
+- **Platform area** (`routes/platform.php`, `/platform`): `auth` + `platform` (`EnsurePlatformUser`) + `can:platform.*` Gates. First screen: **Organizations overview** — aggregate counts only (organizations, active users, leads), via `OrganizationOverviewQuery` (query builder, never tenant models).
+- **2FA policy:** `crm.security.platform_requires_two_factor` (`CRM_PLATFORM_REQUIRE_2FA`, default **true**): platform staff without confirmed 2FA are sent to Settings → Security. Set to `false` in the local `.env` only, so the demo platform account works without an authenticator app.
+- `/dashboard` (Fortify's home): organization staff see their dashboard; platform staff are redirected to `/platform`.
+
+### Lead visibility and policies
+- `App\Queries\VisibleLeadsQuery` — **the only definition of lead visibility**: `leads.view.all` → all organization leads; `leads.view.team` → leads with any assignment (current or past) under a team the user currently manages, leads in those teams' review queues, and leads allocated to the user; `leads.work` → leads whose current assignment is an active, unexpired telecaller assignment to the user (checked against the clock). Fails closed for platform users, inactive users and a tenant context that is not the user's own.
+- `App\Enums\LeadVisibilityScope` (organization / team / own / none).
+- `App\Policies\LeadPolicy`: `viewAny`, `view`, `create`, `update`, `updateIdentity`, `delete`, `logCommunication`. Writes are denied in a read-only (support-mode) tenant context.
+
+### Frontend
+- Shared props: explicit `auth.user` fields (never the whole model), `auth.kind`, `auth.roles`, `auth.permissions`, `auth.platformAbilities`, `organization` (id, name, code, timezone), `flash.success` / `flash.error` (shown as toasts).
+- `usePermissions()` hook (UI-only checks) and `useNavigation()` — one navigation list where each entry declares its account kind / permissions / platform ability; sidebar and header show only allowed entries. The sidebar group is labelled with the organization name (or "Platform").
+- Organization dashboard shows the user's lead-visibility scope and visible-lead counts by assignment state; platform dashboard shows organization totals and a paginated table.
+- Starter-kit GitHub/documentation links and the non-functional search button removed.
+
+### Decisions taken in this phase
+- **Email verification stays off:** users are created by administrators and the `User` model does not implement `MustVerifyEmail`, so the `verified` middleware never blocks anyone. Revisit with user invitations in Phase 3.
+- **2FA:** available to everyone; **required for platform staff** by default (above).
+
+### Tests performed (all on MySQL 8.4)
+- `php artisan test`: **120 passed, 479 assertions**. New in Phase 2:
+  - `Auth/AccountStatusTest` (11) — login recorded, deactivated / suspended-organization users refused, generic error on wrong password, 2FA path uses the same rules, platform login, signed out mid-session after deactivation or suspension, sessions + remember tokens removed for exactly the affected users, unrelated profile edits keep sessions.
+  - `Auth/AreaAccessTest` (8) — platform redirect, aggregate-only platform screen, organization users blocked from `/platform`, platform 2FA requirement, platform users blocked from organization routes, Spatie permission middleware, guests, shared roles/permissions (no secrets in `auth.user`).
+  - `Permissions/LeadVisibilityTest` (12) — admin/manager/telecaller visibility, team history after reassignment to another team, manager who left the team, expiry at the exact second without the scheduler, permission removal, inactive users, cross-tenant contexts, platform users, policy abilities, read-only context.
+  - `DashboardTest` (+2) — summary per scope.
+- Larastan level 5: no errors. Pint, Prettier, ESLint, `tsc`: passed. `npm run build`: passed.
+- HTTP check on the dev server: Client Admin → dashboard (scope organization, 300 leads); Sales Manager → scope team; Telecaller → scope own (demo leads are not assigned yet — assignment is Phase 6); platform account → `/platform` (2 organizations, 500 leads); a temporarily deactivated telecaller is refused at login with the deactivation message.
 
 ---
 
@@ -72,13 +113,14 @@ Laravel 12.76 · Inertia 2 (laravel 2.0.28 / react 2.3) · React 19 · TypeScrip
 - MySQL runs as a console process, not a Windows service (no admin rights) — start it with `start-mysql.bat`.
 - `esbuild` postinstall script was not approved by npm 11's install-script policy; the build works without it.
 - Shared-hosting capabilities still unverified (OPEN-1).
-- The starter kit's email-verification feature is still enabled but unused (users are created by admins) — decide in Phase 2.
-- The demo dashboard is still the starter-kit placeholder.
+- Demo leads are all in the pool, so managers and telecallers see 0 leads until assignment exists (Phase 6).
+- The test suite takes ~3 minutes, mostly because every test organization is provisioned with roles, statuses and sources; acceptable for now, revisit if it grows.
+- `php artisan pail` (live log viewer in `composer run dev`) does not run on Windows; start the dev servers without it — `npx concurrently "php artisan serve" "php artisan queue:listen --tries=1 --timeout=0" "npm run dev" --names=server,queue,vite` — and read `storage/logs/laravel.log`.
 
 ## Next steps
-1. Product owner reviews Phase 1.
-2. Phase 2 — authentication & authorization:
-   - block inactive users and inactive/suspended organizations on every request; kill sessions on deactivation; record last login,
-   - platform area (`/platform`) behind platform Gates; organization area behind tenant + permission middleware,
-   - Policies foundation (`LeadPolicy` visibility rules, `VisibleLeadsQuery`), role-aware navigation and shared permission props,
-   - decide email verification, 2FA policy for admins.
+1. Product owner reviews Phase 2.
+2. Phase 3 — organization and people management:
+   - platform: create / edit / suspend / reactivate organizations (provisioning defaults, first Client Admin),
+   - users: create, edit, deactivate (with the session kill above), role assignment with the privilege-escalation guards,
+   - custom roles, sales teams and membership history, lead statuses / sources / categories, custom field definitions,
+   - every change audited.

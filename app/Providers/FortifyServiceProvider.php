@@ -3,11 +3,15 @@
 namespace App\Providers;
 
 use App\Actions\Fortify\ResetUserPassword;
+use App\Models\User;
+use App\Support\Auth\AccountAccess;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
@@ -38,6 +42,35 @@ class FortifyServiceProvider extends ServiceProvider
     private function configureActions(): void
     {
         Fortify::resetUserPasswordsUsing(ResetUserPassword::class);
+
+        // Fortify's two-factor redirect uses this callback too, so both login paths share the rules.
+        Fortify::authenticateUsing(function (Request $request): ?User {
+            $credentials = ['password' => (string) $request->input('password')];
+            $provider = Auth::createUserProvider(config('auth.guards.web.provider'));
+
+            if ($provider === null) {
+                return null;
+            }
+
+            $user = $provider->retrieveByCredentials([
+                Fortify::username() => (string) $request->input(Fortify::username()),
+            ]);
+
+            if (! $user instanceof User || ! $provider->validateCredentials($user, $credentials)) {
+                return null; // Fortify reports its generic "credentials do not match" error.
+            }
+
+            // Checked only after a correct password, so the message cannot be used to probe accounts.
+            $reason = AccountAccess::denialReason($user);
+
+            if ($reason !== null) {
+                throw ValidationException::withMessages([Fortify::username() => $reason]);
+            }
+
+            $provider->rehashPasswordIfRequired($user, $credentials);
+
+            return $user;
+        });
     }
 
     /**

@@ -33,6 +33,12 @@ return [
         'max_minutes' => 60,
     ],
 
+    // Account security. Platform staff can see every organization's aggregates and open support
+    // sessions, so by default they must confirm two-factor authentication before using /platform.
+    'security' => [
+        'platform_requires_two_factor' => (bool) env('CRM_PLATFORM_REQUIRE_2FA', true),
+    ],
+
     // First platform super admin, created by PlatformAdminSeeder. No default password.
     'platform_admin' => [
         'name' => env('CRM_PLATFORM_ADMIN_NAME', 'Platform Admin'),

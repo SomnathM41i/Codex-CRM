@@ -6,6 +6,7 @@ use App\Enums\PlatformRole;
 use App\Enums\TeamMemberRole;
 use App\Enums\UserStatus;
 use App\Models\Scopes\OrganizationScope;
+use App\Support\Auth\SessionTerminator;
 use App\Support\Tenancy\Exceptions\TenantMismatchException;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -14,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\DB;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Spatie\Permission\Contracts\Role as RoleContract;
 use Spatie\Permission\Traits\HasRoles;
@@ -58,6 +60,22 @@ class User extends Authenticatable
     protected static function booted(): void
     {
         static::addGlobalScope(new OrganizationScope(strict: false));
+
+        // Deactivating or removing a user signs them out everywhere, once the change is committed.
+        static::updated(function (User $user): void {
+            if ($user->wasChanged('status') && ! $user->isActive()) {
+                $user->terminateSessionsAfterCommit();
+            }
+        });
+
+        static::deleted(fn (User $user) => $user->terminateSessionsAfterCommit());
+    }
+
+    private function terminateSessionsAfterCommit(): void
+    {
+        $id = (int) $this->getKey();
+
+        DB::afterCommit(fn () => app(SessionTerminator::class)->forUsers([$id]));
     }
 
     protected function casts(): array

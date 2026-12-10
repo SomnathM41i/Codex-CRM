@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Middleware\EnsureAccountActive;
+use App\Http\Middleware\EnsureOrganizationUser;
+use App\Http\Middleware\EnsurePlatformUser;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
@@ -8,6 +11,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Routing\Middleware\SubstituteBindings;
+use Spatie\Permission\Middleware\PermissionMiddleware;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -18,15 +22,25 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
-        // The tenant must be known BEFORE route-model binding resolves {lead} etc. through the
-        // fail-closed organization scope (otherwise every bound tenant model would 404).
+        // Both run BEFORE route-model binding: a blocked account must not reach any bound model,
+        // and the tenant must be known before {lead} etc. resolve through the fail-closed
+        // organization scope (otherwise every bound tenant model would 404). Insertion order is
+        // kept: EnsureAccountActive, then ResolveTenant, then SubstituteBindings.
+        $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: EnsureAccountActive::class);
         $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: ResolveTenant::class);
 
         $middleware->web(append: [
+            EnsureAccountActive::class, // deactivated users / suspended organizations are signed out immediately
             ResolveTenant::class, // organization context from the authenticated user (must precede Inertia props)
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
+        ]);
+
+        $middleware->alias([
+            'organization' => EnsureOrganizationUser::class,
+            'platform' => EnsurePlatformUser::class,
+            'permission' => PermissionMiddleware::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
