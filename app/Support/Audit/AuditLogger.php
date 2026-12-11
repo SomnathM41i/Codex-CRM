@@ -3,6 +3,7 @@
 namespace App\Support\Audit;
 
 use App\Models\AuditLog;
+use App\Support\Auth\Impersonation;
 use App\Support\Tenancy\Exceptions\TenantMismatchException;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
@@ -55,6 +56,11 @@ final class AuditLogger
         }
 
         $request = app()->runningInConsole() ? null : request();
+
+        // A Client Admin logged in as this user: keep the real actor on every entry.
+        if ($request !== null && $request->hasSession() && $request->session()->has(Impersonation::SESSION_KEY)) {
+            $newValues['impersonated_by'] = (int) $request->session()->get(Impersonation::SESSION_KEY);
+        }
 
         return AuditLog::query()->create([
             'organization_id' => $organizationId,

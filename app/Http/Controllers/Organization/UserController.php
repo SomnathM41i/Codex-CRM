@@ -12,6 +12,7 @@ use App\Http\Requests\Organization\UserRequest;
 use App\Http\Requests\ReasonRequest;
 use App\Models\Role;
 use App\Models\User;
+use App\Support\Auth\Impersonation;
 use App\Support\Permissions\PrivilegeGuard;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Builder;
@@ -30,10 +31,15 @@ class UserController extends Controller
     public function __construct(
         private readonly TenantContext $tenant,
         private readonly PrivilegeGuard $guard,
+        private readonly Impersonation $impersonation,
     ) {}
 
     public function index(Request $request): Response
     {
+        /** @var User $actor */
+        $actor = $request->user();
+        $canImpersonate = $actor->checkPermissionTo('users.manage') && $this->guard->isClientAdmin($actor) && ! $this->impersonation->active($request);
+
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'role' => ['nullable', 'integer'],
@@ -63,6 +69,7 @@ class UserController extends Controller
                     'member_role' => $m->member_role->value,
                 ])->values(),
                 'last_login_at' => $user->last_login_at?->toIso8601String(),
+                'can_impersonate' => $canImpersonate && $this->impersonation->refusal($actor, $user) === null,
             ]);
 
         return Inertia::render('organization/users/index', [

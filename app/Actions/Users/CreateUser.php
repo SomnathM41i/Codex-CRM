@@ -37,6 +37,8 @@ final class CreateUser
             ]);
             $user->organization_id = $this->tenant->id();
             $user->status = UserStatus::Active;
+            // Created by an administrator who vouches for the address: no verification email.
+            $user->email_verified_at = now();
             $user->save();
             $user->assignRole($role);
 

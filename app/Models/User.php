@@ -9,6 +9,7 @@ use App\Models\Scopes\OrganizationScope;
 use App\Support\Auth\SessionTerminator;
 use App\Support\Tenancy\Exceptions\TenantMismatchException;
 use Database\Factories\UserFactory;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -27,7 +28,7 @@ use Spatie\Permission\Traits\HasRoles;
  * Uses the LENIENT organization scope: unfiltered before a tenant is known (login,
  * platform screens), filtered to the current organization once one is set.
  */
-class User extends Authenticatable
+class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, SoftDeletes, TwoFactorAuthenticatable;

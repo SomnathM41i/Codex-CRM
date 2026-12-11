@@ -107,6 +107,12 @@ return [
         'hsts_max_age' => (int) env('CRM_HSTS_MAX_AGE', 31536000),
     ],
 
+    // Public organization sign-up (landing page + /register). The new organization and its Client
+    // Admin are active at once; the admin must verify their email before using the CRM.
+    'registration' => [
+        'enabled' => (bool) env('CRM_SELF_REGISTRATION', true),
+    ],
+
     // First platform super admin, created by PlatformAdminSeeder. No default password.
     'platform_admin' => [
         'name' => env('CRM_PLATFORM_ADMIN_NAME', 'Platform Admin'),

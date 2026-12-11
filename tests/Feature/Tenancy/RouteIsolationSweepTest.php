@@ -164,7 +164,7 @@ class RouteIsolationSweepTest extends TestCase
 
     public function test_area_middleware_is_declared_on_every_route(): void
     {
-        $public = ['/', 'up', 'login', 'logout', 'forgot-password', 'reset-password', 'reset-password/{token}', 'two-factor-challenge', 'storage/{path}'];
+        $public = ['/', 'up', 'register', 'login', 'logout', 'forgot-password', 'reset-password', 'reset-password/{token}', 'two-factor-challenge', 'storage/{path}'];
 
         foreach ($this->routes() as $route) {
             $uri = $route->uri();

@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\User;
+use App\Support\Auth\Impersonation;
 use App\Support\Permissions\PlatformAbility;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Http\Request;
@@ -58,6 +59,9 @@ class HandleInertiaRequests extends Middleware
             ],
             'notifications' => $user instanceof User
                 ? ['unread' => $user->unreadNotifications()->count(), 'poll' => (int) config('crm.notifications.poll_seconds')]
+                : null,
+            'impersonation' => $user instanceof User && $request->hasSession() && $request->session()->has(Impersonation::SESSION_KEY)
+                ? ['impersonator' => User::query()->withoutGlobalScopes()->whereKey((int) $request->session()->get(Impersonation::SESSION_KEY))->value('name'), 'user' => $user->name]
                 : null,
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

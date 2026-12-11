@@ -1,7 +1,7 @@
 # Codex CRM – Project Progress
 
 **Last updated:** 2026-12-11
-**Current phase:** Phase 11 – Hardening ✅ complete, **awaiting review before Phase 12**
+**Current phase:** Phase 11 – Hardening ✅ + 11b – Landing page, organization self-registration, "Log in as" ✅ complete, **awaiting review before Phase 12**
 **Next phase:** Phase 12 – Shared-hosting deployment package, cron setup, runbook
 
 ---
@@ -22,7 +22,51 @@
 | 9 | Role dashboards, reports, logged exports | ✅ Done 2026-12-11 |
 | 10 | Notifications (database + mail, polling), platform support mode | ✅ Done 2026-12-11 |
 | 11 | Hardening: tenant-isolation sweep, permission tests, load test | ✅ Done 2026-12-11 |
+| 11b | Public landing page, organization self-registration (no platform approval, email verification), Client Admin "Log in as" staff | ✅ Done 2026-12-11 |
 | 12 | Shared-hosting deployment package, cron setup, runbook | Pending |
+
+---
+
+## Phase 11b – what was delivered (2026-12-11)
+
+Requested by the product owner, with answers to four questions: a generic Codex CRM landing page; a form asking for organization basics and the admin account; access straight away plus email verification; staff access through a **"Log in as"** button. Showing staff passwords was not chosen: passwords are stored one-way, so they cannot be shown.
+
+### Screens
+- **`/` – landing page** for visitors: what the CRM does for matrimony and e-commerce telecalling teams, features, the three steps, plus **Log in** and **Register your organization**. Signed-in users go straight to their dashboard.
+- **`/register` – Register your organization:**
+  - Organization: name, business type (decides the starter custom fields), office phone (optional), city/address (optional), country, timezone.
+  - Your admin account: full name, mobile number, email, password and confirmation.
+  - The organization is **active immediately, with no platform approval**. Default roles, statuses and sources are created, and the person becomes its **Client Admin**, signed in at once. The organization code is generated from the name (e.g. `SHUBHVIVAHPU`; a suffix is added if taken). Assignment settings start at the platform defaults and can be changed under Organization settings.
+  - **Email verification:** a confirmation link is emailed and the CRM opens only after it is clicked ("Resend" is available). Locally the email is written to `storage/logs/laravel.log`.
+  - Protection: 5 attempts per 10 minutes per IP, a hidden honeypot field for bots, a unique email, and strong-password rules. It can be switched off with `CRM_SELF_REGISTRATION=false`.
+- **Login page:** "New to Codex CRM? Register your organization" link.
+- **Users → "Log in as"** button (Client Admins only) on each active Sales Manager, Telecaller or custom-role user. After a confirmation, the admin sees the CRM exactly as that person does, with that person's own permissions. An amber banner on every page reads "You are logged in as … (by …)", with **Return to my account**.
+
+### "Log in as" rules
+- Allowed only for a **Client Admin**, and only on an **active** user of **their own organization** who is **not a Client Admin** and not themselves. Other organizations' users return 404. Custom roles holding `users.manage` cannot use it.
+- Every request re-checks the admin behind the session. If the admin is deactivated, demoted or suspended meanwhile, the whole session ends.
+- While logged in as someone, their password, 2FA, profile and notification settings cannot be changed (403).
+- Audit log: `user.impersonation_started` / `user.impersonation_ended`, written by the admin. **Every audit entry written meanwhile carries `impersonated_by`** (the admin's id). Logging in as someone does not update their "last login".
+- Lead timelines (calls, notes, status changes) record the impersonated person as the author. The audit log shows who really acted.
+
+### Email verification for everyone (side effect, by design)
+`User` now implements `MustVerifyEmail`, and the organization area plus the dashboard require a verified email. Accounts created by an admin or by the platform are **verified on creation** (the creator vouches for the address). A migration marked **all existing users verified**. A user who changes their own email in Profile must confirm the new address before using the CRM again.
+
+### Decisions taken (defaults; tell me to change any)
+- A Client Admin cannot log in as another Client Admin.
+- Registration is open to any business type marked active by the platform.
+- The platform still sees and can suspend self-registered organizations (Organizations list); there is just no approval step.
+- No CAPTCHA (would need a third-party service and your approval); the honeypot and rate limit are used instead.
+
+### Tests
+- New: `Auth/OrganizationRegistrationTest` (8): landing and registration are public; signed-in users skip them; self-registration creates an active organization, Client Admin, audit entry and verification email; the CRM stays closed until verification; codes are unique and emails cannot be reused; honeypot and validation; the switch-off; admin-created staff need no verification.
+- New: `Organization/ImpersonationTest` (6): log in as and return, with banner, audit, no last-login change and the target's own permissions; blocked account-security changes; refusals (other admin, inactive, self, other organization 404, managers/telecallers 403, custom role with `users.manage`); session ends when the admin loses access; stop without a session is harmless.
+- Full suite: **281 passed (2,963 assertions)**; Larastan level 5: no errors; Pint, ESLint, Prettier, `tsc`: clean; `npm run build`: OK. Dev server: `/`, `/register`, `/login` answer 200.
+- Updated: `Auth/PublicAccessTest` (landing page instead of a redirect; Fortify's single-user sign-up stays off). Route sweep: `register` added to the public list; `users/{user}/impersonate` is covered by the cross-tenant sweep automatically.
+
+### Files
+- **New:** `routes/web.php` (rewritten), `app/Http/Controllers/Auth/{OrganizationRegistrationController,ImpersonationController}.php`, `app/Http/Requests/Auth/RegisterOrganizationRequest.php`, `app/Support/Auth/Impersonation.php`, `app/Http/Middleware/GuardImpersonation.php`, migration `2026_12_11_120001_mark_existing_users_verified`, `resources/js/pages/welcome.tsx`, `resources/js/pages/auth/register-organization.tsx`, `resources/js/components/impersonation-banner.tsx`, the two test files.
+- **Changed:** `CreateOrganization` (optional actor, admin-verified flag, `self_registered` in the audit entry), `CreateUser` (verified on creation), `User` (`MustVerifyEmail`), `RecordSuccessfulLogin`, `AuditLogger` (`impersonated_by`), `HandleInertiaRequests` (`impersonation` prop), `UserController` (`can_impersonate`), `FortifyServiceProvider` (`canRegister`), `routes/organization.php` (`verified`, impersonate route), `bootstrap/app.php`, `config/crm.php` (`registration.enabled`), the login page, the users list, both app layouts, `types/global.d.ts`.
 
 ---
 
@@ -683,5 +727,6 @@ Laravel 12.76 · Inertia 2 (laravel 2.0.28 / react 2.3) · React 19 · TypeScrip
    - change the e-mail choices under **Settings → Notifications** (e-mails are written to `storage/logs/laravel.log` locally);
    - revoke an assignment to the review queue and run `php artisan crm:send-review-alerts`: the team manager is notified;
    - as the platform admin (needs 2FA): **Support access** → open access to the demo organization, look around, end it; then, as the demo Client Admin, see the notification and the `support.*` entries in the **Audit log**.
-2. Product owner reviews Phase 11 (this report). Nothing new to click; to re-run the checks: `php artisan test --filter="RouteIsolationSweepTest|PermissionMatrixTest|SecurityHeadersTest"`.
+2. Product owner reviews Phase 11 and 11b. To try 11b: log out, open http://127.0.0.1:8000/, click **Register**, fill the form, then open the verification link from `storage/logs/laravel.log`. As `admin@demo-matrimony.test` → **Users** → **Log in as** on a telecaller → **Return to my account**.
+   Phase 11: Nothing new to click; to re-run the checks: `php artisan test --filter="RouteIsolationSweepTest|PermissionMatrixTest|SecurityHeadersTest"`.
 3. Phase 12 — shared-hosting deployment package, cron setup, runbook (production `.env`: `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true`, `CRM_HSTS=true` once HTTPS-only).

@@ -342,6 +342,10 @@ What they see inside a lead they reach through rule 3 only (their team handled i
 - **Security headers** (`SecurityHeaders`, web group): nosniff, `X-Frame-Options: DENY`, `strict-origin-when-cross-origin`, `Permissions-Policy`, COOP `same-origin`, CSP `frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`. HSTS only over HTTPS with `crm.security.hsts`.
 - **Measured scale:** 200k leads, 400k calls, 500k timeline entries in one organization. Telecaller pages 0.1–0.26 s, admin pages ≤ 1.5 s, and team-scoped manager aggregates 2–3.5 s; the next step there is `team_id` on calls and follow-ups, or summary tables (OPEN-16).
 
+### 5.15 Self-registration and "Log in as" (Phase 11b)
+- **Self-registration** (`/register`, guest, throttled, honeypot, `crm.registration.enabled`) calls the same `CreateOrganization` action as the platform, with no actor and an unverified admin email. The organization is active at once; the organization area and dashboard require `verified`. Admin- and platform-created accounts are verified on creation.
+- **"Log in as"** (`App\Support\Auth\Impersonation`): the Client Admin's id is stored in the session key `impersonator_id` and the guard logs in as the target. `GuardImpersonation` (web group, after `ResolveTenant`) re-validates the admin on every request and blocks `settings/*` writes and `user/*` (Fortify account endpoints). `AuditLogger` adds `impersonated_by` to every entry. The Login listener ignores these switches. Targets are limited to active, non-Client-Admin users of the admin's own organization; route binding keeps other organizations' users at 404.
+
 ## 6. Database schema
 
 Conventions:

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Auth\ImpersonationController;
 use App\Http\Controllers\Organization\AssignmentController;
 use App\Http\Controllers\Organization\AuditLogController;
 use App\Http\Controllers\Organization\CommunicationController;
@@ -36,7 +37,7 @@ Route::bind('role', fn (string $value) => Role::query()
     ->whereKey((int) $value)
     ->firstOrFail());
 
-Route::middleware(['auth', 'organization'])->group(function () {
+Route::middleware(['auth', 'verified', 'organization'])->group(function () {
     Route::controller(OrganizationSettingsController::class)->middleware('permission:organization.settings.manage')->group(function () {
         Route::get('organization/settings', 'edit')->name('organization.settings.edit');
         Route::put('organization/settings', 'update')->name('organization.settings.update');
@@ -55,6 +56,10 @@ Route::middleware(['auth', 'organization'])->group(function () {
             Route::put('{user}/password', 'password')->name('password');
         });
     });
+
+    // "Log in as" (Client Admins only; the rules live in App\Support\Auth\Impersonation).
+    Route::post('users/{user}/impersonate', [ImpersonationController::class, 'store'])
+        ->middleware(['permission:users.manage', 'throttle:20,1'])->name('users.impersonate');
 
     Route::resource('roles', RoleController::class)->except('show')->middleware('permission:roles.manage');
 

@@ -11,6 +11,7 @@ declare module '@inertiajs/core' {
             sidebarOpen: boolean;
             notifications: NotificationShared | null;
             support?: SupportShared;
+            impersonation: { impersonator: string | null; user: string } | null;
             [key: string]: unknown;
         };
     }

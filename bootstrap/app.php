@@ -4,6 +4,7 @@ use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsureOrganizationUser;
 use App\Http\Middleware\EnsurePlatformUser;
 use App\Http\Middleware\EnterSupportSession;
+use App\Http\Middleware\GuardImpersonation;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
@@ -34,6 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             EnsureAccountActive::class, // deactivated users / suspended organizations are signed out immediately
             ResolveTenant::class, // organization context from the authenticated user (must precede Inertia props)
+            GuardImpersonation::class, // "log in as": re-checks the Client Admin behind the session
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,

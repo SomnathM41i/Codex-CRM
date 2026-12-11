@@ -1,5 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import { LogIn } from 'lucide-react';
 import { useState } from 'react';
+import ImpersonationController from '@/actions/App/Http/Controllers/Auth/ImpersonationController';
 import UserController from '@/actions/App/Http/Controllers/Organization/UserController';
 import { PageBody, PageHeader } from '@/components/page-header';
 import { Pagination } from '@/components/pagination';
@@ -29,6 +31,7 @@ type UserRow = {
     role: string | null;
     teams: { name: string | null; member_role: 'manager' | 'telecaller' }[];
     last_login_at: string | null;
+    can_impersonate: boolean;
 };
 
 type Props = {
@@ -42,6 +45,17 @@ export default function UsersIndex({ users, filters, roles }: Props) {
     const { organization } = usePage().props;
     const [search, setSearch] = useState(filters.search ?? '');
     const canManage = can('users.manage');
+    const showLoginAs = users.data.some((user) => user.can_impersonate);
+
+    const loginAs = (user: UserRow) => {
+        if (
+            window.confirm(
+                `Log in as ${user.name}? You will see the CRM exactly as they do. Use "Return to my account" at the top to come back. This is recorded in the audit log.`,
+            )
+        ) {
+            router.post(ImpersonationController.store.url(user.id));
+        }
+    };
 
     const apply = (changes: Partial<Props['filters']>) =>
         router.get(
@@ -125,11 +139,18 @@ export default function UsersIndex({ users, filters, roles }: Props) {
                             <TableHead>Teams</TableHead>
                             <TableHead>Status</TableHead>
                             <TableHead>Last login</TableHead>
+                            {showLoginAs && (
+                                <TableHead>
+                                    <span className="sr-only">Access</span>
+                                </TableHead>
+                            )}
                         </tr>
                     </TableHeader>
                     <tbody>
                         {users.data.length === 0 && (
-                            <TableEmpty colSpan={5}>No users match.</TableEmpty>
+                            <TableEmpty colSpan={showLoginAs ? 6 : 5}>
+                                No users match.
+                            </TableEmpty>
                         )}
                         {users.data.map((user) => (
                             <TableRow key={user.id}>
@@ -184,6 +205,20 @@ export default function UsersIndex({ users, filters, roles }: Props) {
                                         organization?.timezone,
                                     )}
                                 </TableCell>
+                                {showLoginAs && (
+                                    <TableCell className="text-right">
+                                        {user.can_impersonate && (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => loginAs(user)}
+                                            >
+                                                <LogIn />
+                                                Log in as
+                                            </Button>
+                                        )}
+                                    </TableCell>
+                                )}
                             </TableRow>
                         ))}
                     </tbody>

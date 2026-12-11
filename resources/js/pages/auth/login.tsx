@@ -9,14 +9,20 @@ import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import AuthLayout from '@/layouts/auth-layout';
 import { store } from '@/routes/login';
+import { create as register } from '@/routes/organization-registration';
 import { request } from '@/routes/password';
 
 type Props = {
     status?: string;
     canResetPassword: boolean;
+    canRegister?: boolean;
 };
 
-export default function Login({ status, canResetPassword }: Props) {
+export default function Login({
+    status,
+    canResetPassword,
+    canRegister = false,
+}: Props) {
     return (
         <AuthLayout
             title="Log in to your account"
@@ -94,6 +100,15 @@ export default function Login({ status, canResetPassword }: Props) {
                     </>
                 )}
             </Form>
+
+            {canRegister && (
+                <div className="text-center text-sm text-muted-foreground">
+                    New to Codex CRM?{' '}
+                    <TextLink href={register()} tabIndex={6}>
+                        Register your organization
+                    </TextLink>
+                </div>
+            )}
 
             {status && (
                 <div className="mb-4 text-center text-sm font-medium text-green-600">
