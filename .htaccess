@@ -1,0 +1,59 @@
+# ---------------------------------------------------------------------------------------------
+# Codex CRM — root .htaccess
+#
+# Used only when the domain's document root is THIS folder (the application root), which is
+# common on shared hosting where a subdomain folder cannot be pointed at public/.
+# Every request is sent into public/, so .env, storage/, vendor/ and the source code can never
+# be downloaded. If the document root already points at public/, this file is simply ignored.
+# ---------------------------------------------------------------------------------------------
+
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # 1. Always use https (skipped for local development hosts).
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # 2. Keep the Authorization header for the application.
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # 3. Already inside public/: let public/.htaccess handle it.
+    RewriteRule ^public/ - [L]
+
+    # 4. Everything else goes into public/ (assets directly, all other URLs to index.php).
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+# Without mod_rewrite nothing may be served from the application root.
+<IfModule !mod_rewrite.c>
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order deny,allow
+        Deny from all
+    </IfModule>
+</IfModule>
+
+# Defence in depth: never serve dotfiles (.env, .git, .htaccess) or project/config files.
+<FilesMatch "(^\.|^(artisan|composer\.json|composer\.lock|package\.json|package-lock\.json|phpunit\.xml)$|\.(md|log|sql|sqlite|bak|sh|yml|yaml|neon)$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order deny,allow
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Basic hardening (the application sends its own security headers as well).
+<IfModule mod_headers.c>
+    Header always unset X-Powered-By
+    Header unset X-Powered-By
+</IfModule>
