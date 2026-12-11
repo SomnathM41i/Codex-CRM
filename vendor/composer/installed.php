@@ -3,7 +3,7 @@
         'name' => 'codex/crm',
         'pretty_version' => 'dev-master',
         'version' => 'dev-master',
-        'reference' => '8f83d81b91daeacf20023f604bd05af1b66e9ae5',
+        'reference' => '815dbe95e3026567832800546d9c9ac04c35d5f4',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -40,7 +40,7 @@
         'codex/crm' => array(
             'pretty_version' => 'dev-master',
             'version' => 'dev-master',
-            'reference' => '8f83d81b91daeacf20023f604bd05af1b66e9ae5',
+            'reference' => '815dbe95e3026567832800546d9c9ac04c35d5f4',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

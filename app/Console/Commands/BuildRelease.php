@@ -261,26 +261,7 @@ class BuildRelease extends Command
      */
     private function hostingFiles(string $staging): bool
     {
-        File::put("{$staging}/.htaccess", <<<'HTACCESS'
-            # Fallback for hosts where the domain points at this folder instead of public/.
-            # Better: point the domain's document root at the public/ folder (see DEPLOYMENT.md).
-            Options -Indexes
-
-            <IfModule mod_rewrite.c>
-                RewriteEngine On
-                RewriteCond %{REQUEST_URI} !^/public/
-                RewriteRule ^(.*)$ public/$1 [L]
-            </IfModule>
-
-            # If mod_rewrite is missing, refuse everything rather than expose .env or code.
-            <IfModule !mod_rewrite.c>
-                Require all denied
-            </IfModule>
-
-            <FilesMatch "^\.">
-                Require all denied
-            </FilesMatch>
-            HTACCESS);
+        File::copy(base_path('.htaccess'), "{$staging}/.htaccess");
 
         // For servers that pull the deploy branch with git: what the server creates stays untracked.
         File::put("{$staging}/.gitignore", "/.env\n/.env.backup\n/public/storage\n/public/hot\n");
