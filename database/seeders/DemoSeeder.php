@@ -62,13 +62,13 @@ class DemoSeeder extends Seeder
         }
 
         $organization = new Organization([
-            'business_type_id' => BusinessType::query()->where('slug', $businessType)->value('id'),
             'name' => $name,
-            'code' => $code,
             'email' => "contact@{$domain}",
             'timezone' => 'Asia/Kolkata',
             'default_country' => 'IN',
         ]);
+        $organization->business_type_id = (int) BusinessType::query()->where('slug', $businessType)->value('id');
+        $organization->code = $code;
         $organization->status = OrganizationStatus::Active;
         $organization->save();
 

@@ -1,8 +1,8 @@
 # Codex CRM – Project Progress
 
-**Last updated:** 2026-12-10
-**Current phase:** Phase 2 – Authentication & permissions ✅ complete, **awaiting review before Phase 3**
-**Next phase:** Phase 3 – Organizations, users, roles, sales teams, lead configuration
+**Last updated:** 2026-12-11
+**Current phase:** Phase 4 – Bulk import ✅ complete, **awaiting review before Phase 5**
+**Next phase:** Phase 5 – Lead management
 
 ---
 
@@ -13,8 +13,8 @@
 | 0 | Project inspection, architecture, ER diagram, decisions | ✅ Done — architecture revision 2 approved 2026-12-10 |
 | 1 | Environment, scaffold, tenancy core, all migrations/models/enums, permission catalogue, audit + timeline writers, provisioning, seeders, tests | ✅ Done 2026-12-10 |
 | 2 | Auth (Fortify, active-account checks, session kill on deactivation), RBAC policies, platform area, role-aware navigation | ✅ Done 2026-12-10 |
-| 3 | Organization management (platform), users, custom roles, sales teams & membership history, lead configuration, custom field definitions | Pending |
-| 4 | Bulk import (reader benchmark first; mapping incl. custom fields, validation, duplicates, preview, chunked jobs, reports) | Pending |
+| 3 | Organization management (platform), users, custom roles, sales teams & membership history, lead configuration, custom field definitions | ✅ Done 2026-12-10 |
+| 4 | Bulk import (reader benchmark first; mapping incl. custom fields, validation, duplicates, preview, chunked jobs, reports) | ✅ Done 2026-12-11 |
 | 5 | Lead management (list, filters incl. custom fields, details, status/temperature, timeline, correction requests) | Pending |
 | 6 | Assignment engine (assign, allocate to manager, distribute, quantity, round-robin, extend, revoke, concurrency) | Pending |
 | 7 | Expiry, review queue (reassign / hold / pool), user-deactivation handling, conversion closing | Pending |
@@ -25,6 +25,116 @@
 | 12 | Shared-hosting deployment package, cron setup, runbook | Pending |
 
 ---
+
+## Phase 4 – what was delivered (2026-12-11)
+
+Design notes, benchmark and measurements: PROJECT_ARCHITECTURE.md §10.4.
+
+### Stack changes (approved)
+- **Added `openspout/openspout` 4.28** as the import reader, after the benchmark: Laravel Excel needed 26–28 s for each 1,000-row chunk of a 100k-row XLSX. Laravel Excel stays for the Phase 9 exports.
+- **Security patch:** `laravel/framework` 12.76 → **12.77**, fixing advisory GHSA-4829-mfp9-g3rr (operator injection in two-argument `whereRelation` / `wherePivot` / `whereNot`), plus the Symfony 7.4 patch releases. `composer audit` is now clean.
+
+### Screens (sidebar: Imports)
+- **Imports list:** file, status, rows, imported, not imported, who and when. Needs `imports.view` or `imports.create`.
+- **New import:** upload `.xlsx` or `.csv` (20 MB / 100,000 rows by default; `CRM_IMPORT_MAX_FILE_MB`, `CRM_IMPORT_MAX_ROWS`).
+- **Import page:**
+  - step 2: map the columns, with sample values and suggestions;
+  - live progress while the background jobs run (polling every 2.5 s);
+  - step 3: preview with counts and rows per status, then *Import N leads*, *Change the mapping* or *Cancel*;
+  - summary of the result, and a problem-rows CSV download.
+
+### Code
+- `app/Support/Imports/`: `SpreadsheetReader` (openspout, cells as strings, Excel row numbers), `SharedStringsCacheFactory`, `ImportColumns` (targets and suggestions), `RowNormalizer` (all validation), `ImportFiles`.
+- `app/Actions/Imports/`: `UploadImport`, `SaveImportMapping` (with `reopen`), `ConfirmImport`, `CancelImport`.
+- `app/Jobs/Imports/`: `ImportJob` (tenant context, lock, time budget, failure handling), `StageImportRows`, `ImportLeadRows`.
+- `ImportController`, `UploadImportRequest`, `ImportMappingRequest`, and routes `imports.*`.
+- Migration `2026_12_11_100001`: `lead_imports.headers`, `sample_rows`, `csv_delimiter`, `prepared_path`, `prepared_offset`; `lead_import_rows.lead_category_id`.
+- `config/crm.php`: an `imports` section.
+- New flash type `warning` (shared props and toast).
+
+### Decisions taken in this phase (defaults; tell me to change any)
+- **Files:** `.xls` is not accepted (save as `.xlsx` or `.csv`). Only the first sheet is read; the first non-blank row is the header.
+- **Required fields:** name and mobile.
+- **Duplicate key:** E.164 mobile within the organization; deleted leads count.
+- **Duplicates:** within the file, the first valid row wins. A row matching an existing lead is **skipped and linked to it, never overwritten**.
+- **Strict matching:** an unknown category or select option makes the row invalid; nothing is silently dropped.
+- **New leads:** the default status, the chosen source, and the pool (`available`).
+- **Row data:** visible only with `imports.create`; `imports.view` sees counts only.
+- **Cancelling:** possible until the import is confirmed. Once confirmed, it runs to the end.
+- **Cleanup:** files are deleted when an import ends; problem rows are kept for the report, imported staging rows are deleted.
+- **Not yet:** imported leads get no timeline entry yet (Phase 5 shows "imported from …" from `lead_import_id`).
+
+### Tests performed (all on MySQL 8.4)
+- `php artisan test`: **182 passed (979 assertions)**. New: `Imports/LeadImportTest` (13 tests), covering:
+  - the full CSV flow with every kind of problem row;
+  - XLSX with numeric mobiles and date cells;
+  - stop-and-resume with 2-row chunks and a 0 s budget;
+  - a lead created between the preview and the import;
+  - the row limit;
+  - cancelling;
+  - changing the mapping, which reuses the prepared file;
+  - upload rules and mapping rules;
+  - the problem report (CSV-injection guard, audit);
+  - view-only and telecaller access;
+  - cross-organization 404s.
+- Larastan level 5: no errors. Pint, Prettier, ESLint, `tsc` and `npm run build` pass.
+- **End to end on the dev server, 100k-row XLSX, worker at 128 MB run cron-style:** upload 5.5 s, validation 3.6 min, creation of 100,000 leads 65 s, 0 failed jobs. The benchmark leads were then removed from the demo organization, which is back to its 500 demo leads.
+- **Found and fixed during testing:**
+  - `row_number` is a reserved word in MySQL 8 and needs quoting in raw SQL;
+  - the problem report must re-enter the tenant context, because a streamed body is written after the request has finished (it was empty, not leaking);
+  - re-reading from the top made resumes quadratic, fixed with the prepared file.
+
+## Phase 3 – what was delivered (2026-12-10)
+
+Design notes: PROJECT_ARCHITECTURE.md §3.3.
+
+### Screens
+| Area | Page | Permission |
+|---|---|---|
+| Platform | Organizations: create (with first Client Admin), edit, suspend / reactivate with reason | `platform.organizations.manage` |
+| Organization | Organization settings (profile, timezone, default country, assignment days, expiry warning, follow-up reminder) | `organization.settings.manage` |
+| Organization | Users: list with search/role/status filters, create, edit, change role, deactivate / reactivate, set password | `users.view` / `users.manage` |
+| Organization | Roles: list with holder counts, create / edit custom roles from the grouped permission catalogue, delete unused custom roles | `roles.manage` |
+| Organization | Sales teams: list, create, edit, team page with managers, telecallers, add/remove member and full membership history | `teams.view` / `teams.manage` |
+| Organization | Lead settings: statuses (stage, colour, order, default), sources, categories | `lead_config.manage` |
+| Organization | Custom fields: create / edit (types, options, validation, telecaller access, filterable), archive / restore | `custom_fields.manage` |
+| Organization | Audit log: filter by action; platform actions shown as "Codex support" | `audit.view` |
+
+### Code
+- Actions: `app/Actions/Organizations/*`, `Users/*`, `Roles/*`, `Teams/*`, `LeadConfig/*`, `CustomFields/*`.
+- `App\Support\Permissions\PrivilegeGuard` (grant/assign/manage rules, keep-one-admin), `Support\Validation\CommonRules` and `FormOptions`.
+- FormRequests in `app/Http/Requests/{Platform,Organization}`; controllers in `app/Http/Controllers/{Platform,Organization}`.
+- `Organization::$fillable` no longer includes `code` or `business_type_id`; they are set explicitly by `CreateOrganization` only.
+- Frontend: shared `PageHeader`, `FormField`/`FormSection`, `Table`, `Pagination`, `ReasonDialog`, `NativeSelect`, `Textarea`; pages under `resources/js/pages/organization/*` and `platform/organizations/*`.
+
+### Decisions taken in this phase
+- One role per user.
+- The admin sets the initial password; invitation e-mails come later (Phase 10).
+- Client Admins may grant any organization permission; everyone else may grant only what they hold.
+- User email is unique across the platform.
+- Moving a deactivated telecaller's assignments into the review queue is Phase 7.
+
+### Tests performed (all on MySQL 8.4)
+- `php artisan test`: **169 passed (698 assertions)**. New files:
+  - Platform/OrganizationManagementTest (7)
+  - Organization/UserManagementTest (11)
+  - RoleManagementTest (8)
+  - TeamManagementTest (8)
+  - LeadConfigurationTest (11)
+  - OrganizationSettingsAndAuditTest (4)
+- Areas covered:
+  - privilege escalation;
+  - the last-admin rule;
+  - cross-tenant IDs (404 or validation errors);
+  - membership history and moves;
+  - built-in status and source rules;
+  - custom-field key, type and option rules;
+  - audit-log isolation.
+- Larastan level 5: no errors. Pint, Prettier, ESLint and `tsc` pass. `npm run build` OK.
+- HTTP smoke test on the running server:
+  - all 14 organization pages return 200 for the demo Client Admin;
+  - the platform pages return 200 for the platform user;
+  - the platform user gets 403 on organization pages.
 
 ## Phase 2 – what was delivered (2026-12-10)
 
@@ -108,6 +218,8 @@ Laravel 12.76 · Inertia 2 (laravel 2.0.28 / react 2.3) · React 19 · TypeScrip
 ---
 
 ## Known issues / risks
+- **Abandoned imports** (uploaded but never confirmed or cancelled) keep their file on the private disk until someone cancels them. An hourly cleanup is planned with the scheduler (§10.2); until then they show in the Imports list.
+- **Large XLSX read pass:** the one pass over a 100k-row XLSX takes ~30–40 s in one job (job timeout 300 s). If a host kills CLI processes sooner, lower `CRM_IMPORT_MAX_ROWS` or ask users for CSV, which reads in ~3 s.
 - **Laravel 12 / PHP 8.2 support windows:** PHP 8.2 security support ends 31 Dec 2026; Laravel 12 security fixes end ~Feb 2027. A Laravel 13 / PHP 8.4 upgrade must be planned (blocked locally by Smart App Control; could be done via WSL2 or once the PHP build is trusted).
 - **Smart App Control** also blocks some native npm binaries; Rollup is replaced by its WASM build. If other tools fail with "An Application Control policy has blocked this file", look for a WASM/JS alternative before anything else.
 - MySQL runs as a console process, not a Windows service (no admin rights) — start it with `start-mysql.bat`.
@@ -118,9 +230,5 @@ Laravel 12.76 · Inertia 2 (laravel 2.0.28 / react 2.3) · React 19 · TypeScrip
 - `php artisan pail` (live log viewer in `composer run dev`) does not run on Windows; start the dev servers without it — `npx concurrently "php artisan serve" "php artisan queue:listen --tries=1 --timeout=0" "npm run dev" --names=server,queue,vite` — and read `storage/logs/laravel.log`.
 
 ## Next steps
-1. Product owner reviews Phase 2.
-2. Phase 3 — organization and people management:
-   - platform: create / edit / suspend / reactivate organizations (provisioning defaults, first Client Admin),
-   - users: create, edit, deactivate (with the session kill above), role assignment with the privilege-escalation guards,
-   - custom roles, sales teams and membership history, lead statuses / sources / categories, custom field definitions,
-   - every change audited.
+1. Product owner reviews Phase 4. To try it: log in as admin@demo-matrimony.test / `password`, open **Imports**, and upload an `.xlsx` or `.csv` file with name and mobile columns. A queue worker must be running locally (`php artisan queue:listen`).
+2. Phase 5 — lead management: lead list with filters (including custom fields), lead details with the timeline, status and temperature changes, identity-field correction requests (decision L), and "imported from …" on imported leads.

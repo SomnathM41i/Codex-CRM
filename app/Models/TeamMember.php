@@ -49,4 +49,16 @@ class TeamMember extends Model
     {
         return $this->belongsTo(User::class);
     }
+
+    /** @return BelongsTo<User, $this> */
+    public function addedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'added_by');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function removedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'removed_by');
+    }
 }

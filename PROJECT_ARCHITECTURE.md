@@ -24,7 +24,7 @@ Markers used below: **[OPEN-n]** = a schema-level question still awaiting a deci
 | Routing in TS | Laravel Wayfinder (from the starter kit) | Typed route helpers. |
 | Database | **MySQL 8.4.9 LTS** (Windows noinstall build, `C:\dev\mysql84`, port **3307**), InnoDB, utf8mb4 | XAMPP MariaDB 10.4 is **not** used. Schema also kept compatible with MySQL 8.0+ / MariaDB 10.6+ for the shared host. |
 | Permissions | `spatie/laravel-permission` **v6** (latest 6.x) — **teams mode on** | Same teams-mode table structure as v8 (§7). |
-| Excel/CSV | `maatwebsite/excel` **3.1** (PhpSpreadsheet 1.x) | The import reader engine is finally decided in Phase 4 after a benchmark (§10.4). |
+| Excel/CSV | `openspout/openspout` **4.28** for imports (streaming); `maatwebsite/excel` **3.1** kept for exports | Decided in Phase 4 after the benchmark in §10.4, approved 2026-12-11. |
 | Phones | `propaganistas/laravel-phone` (latest supporting PHP 8.2), `libphonenumber-js` (frontend) | E.164 storage, validation per country. |
 | Queue / cache / session | **database** drivers | Required by shared hosting; can switch to Redis later through `.env` alone. |
 | Tests / quality | PHPUnit (starter kit default), Larastan, Pint | Tests run against a separate MySQL database `codex_crm_test`. |
@@ -109,6 +109,27 @@ Cron (every minute) → php artisan schedule:run
 - Telecaller access requires a non-null `expires_at` in the future (telecaller assignments always expire).
 
 **UI:** shared props carry `auth.kind`, `auth.roles`, `auth.permissions`, `auth.platformAbilities` and `organization`; the React navigation filters one central list by them. This is presentation only — every route and record is authorized on the server.
+
+### 3.3 Administration as implemented (Phase 3, 2026-12-10)
+
+**Shape:** thin controllers → FormRequest (validation, tenant-scoped `exists`/`unique` via `TenantRule`) → one Action class per change (`app/Actions/{Organizations,Users,Roles,Teams,LeadConfig,CustomFields}`), each in one transaction and each writing an audit entry (`AuditLogger::changes()` records only the attributes that changed). The organization is always taken from the tenant context or the route-bound record, never from the request body.
+
+**Privilege rules (`App\Support\Permissions\PrivilegeGuard`):**
+- A user may grant (in a custom role) or assign (via a role) only permissions they hold themselves. Exception: holders of the locked *Client Admin* system role may grant any organization permission — their own role deliberately lacks narrow permissions such as `leads.work`, but they must be able to hand them out.
+- Non-admins cannot manage users who hold permissions they lack.
+- The *Client Admin* role cannot be edited or deleted; system roles cannot be renamed or deleted; a role with holders cannot be deleted.
+- The organization must keep at least one active Client Admin. Demoting or deactivating one locks the organization row first, so two simultaneous requests cannot remove the last two admins.
+- Users cannot deactivate themselves or set their own password here (they use profile settings).
+
+**Users:** one role per user (`syncRoles`). The admin sets the initial password (invitation e-mails come later). Email is unique across the whole platform, because login is by email alone. Deactivating, or setting a password, ends that user's sessions (Phase 2 `SessionTerminator`). Moving a deactivated telecaller's assignments into the review queue is Phase 7.
+
+**Sales teams:** `team_members` is the membership history; it is never deleted. Removing a member closes the row (`removed_at`, `removed_by`). Adding a telecaller who is already in another team closes that membership first ("moved"). A telecaller needs `leads.work` and a manager needs `leads.view.team`. The user row is locked while a member is added, and the unique index on active memberships is the final guard against duplicates.
+
+**Lead configuration:** slugs are fixed once created (imports and reports refer to them). Built-in statuses keep their stage and cannot be deactivated; built-in sources (`manual`, `csv_import`) cannot be deactivated. A status already used by leads cannot change stage. Exactly one default status exists, and it must be open and active; choosing a new default clears the old one, and the default cannot be switched off directly.
+
+**Custom fields:** the key and type are fixed once any lead has a value. Removing an option archives it rather than deleting it, so old values still display. Select fields keep at least one active option. Fields are archived and restored, never deleted. Keys that clash with built-in lead columns are reserved.
+
+**Platform:** creating an organization (code, business type, profile, settings, first Client Admin) is one transaction that also provisions the default roles, statuses and sources. Suspending or reactivating an organization requires a reason, is audited, and suspension ends all its users' sessions.
 
 ## 4. Organizations, sales teams, managers, telecallers
 
@@ -424,6 +445,8 @@ There is one login (Fortify, with 2FA available for everyone). A database CHECK 
 * * * * *  php /path/artisan schedule:run
 * * * * *  php /path/artisan queue:work database --stop-when-empty --max-time=50 --memory=256 --tries=3
 ```
+Import jobs set their own `$timeout` (300 s) for the single read pass of a large XLSX, so no `--timeout` is needed on this line. Two overlapping drains are safe: each import holds a cache lock while a job works on it.
+
 The second line is only needed if `proc_open` is disabled. Otherwise the scheduler starts the queue drain with `withoutOverlapping`.
 
 | Schedule | Task |
@@ -448,7 +471,33 @@ The second line is only needed if `proc_open` is disabled. Otherwise the schedul
 6. **Confirm → import** (chunked jobs): `INSERT IGNORE`-style inserts on `(organization_id, mobile_e164)`, which makes concurrent imports race-safe. Custom values are inserted and rows are marked `imported` or `duplicate_existing`.
 7. **Finish:** summary, error report download (CSV of problem rows), notification to the uploader.
 
-**Reader engine:** the import is limited by how fast and how frugally we can read the file. PhpSpreadsheet (inside Laravel Excel) re-parses XLSX files for each chunk, which can be slow and memory-hungry on shared hosting. **Phase 4 starts with a benchmark** using 10k, 50k and 100k-row XLSX and CSV files under shared-hosting-like limits. If Laravel Excel is too slow, I'll propose adding `openspout/openspout` (a streaming reader) for CSV/XLSX and keeping Laravel Excel for legacy `.xls` and for exports. This is a stack change and will be brought to you for approval. The schema is the same either way.
+**Reader engine — decided 2026-12-11.** Benchmark on the development PC, PHP 8.2, `memory_limit=128M`, files of 8 columns:
+
+| Rows | CSV (fgetcsv) | XLSX: raw ZipArchive + XMLReader | XLSX: openspout | XLSX: PhpSpreadsheet (Laravel Excel) |
+|---|---|---|---|---|
+| 10k | 0.1 s | 0.7 s | 6.8 s | 2.9 s **per 1,000-row chunk** → ~30 s |
+| 50k | 0.6 s | 4.1 s | 23.7 s | 11–15 s per chunk → ~10 min |
+| 100k | 1.3 s | 6.6 s, 22 MB | 28 s (OPcache+JIT) – 43 s, 20 MB | 26–28 s per chunk, 56 MB → ~45 min |
+
+PhpSpreadsheet re-opens the whole file for every chunk, so it cannot work within shared-hosting time limits. The product owner chose **openspout** over a home-made reader. Two findings shaped the implementation:
+- openspout's default shared-strings cache assumes 12 KB per string and falls back to a file cache that thrashes. On the 100k file it ran for over 5 minutes. `App\Support\Imports\SharedStringsCacheFactory` sizes the in-memory cache from the real uncompressed `sharedStrings.xml`, using at most half of `memory_limit`.
+- Spreadsheet readers cannot jump to a row. Resuming by re-reading from the top made each 15 s job slower than the last: around row 38,000 a job managed only about 500 new rows. So the file is now read **once** into an internal CSV, and later jobs resume from a byte offset in it (see "As implemented" below).
+
+**As implemented (Phase 4):**
+- **Upload** (HTTP): only `.xlsx` and `.csv` are accepted. Old `.xls` files get a "save as .xlsx or .csv" message. The extension and the content are both checked (zip with `xl/workbook.xml`, or text without NUL bytes). The file is stored under `imports/{organization}/` on the private disk with a SHA-256 hash; uploading the same file again shows a warning. The header row (the first non-blank row) and 10 sample rows are read straight away, so the mapping screen never re-opens the file.
+- **Mapping:** targets are name and mobile (both required), email, location, category, and every active importable custom field (required ones must be mapped). Suggestions come from the header names. A source is chosen.
+- **Validation job (`StageImportRows`):**
+  - *Prepare:* one pass writes `…rows.csv` (row number + cells) and enforces `crm.imports.max_rows`.
+  - *Stage:* chunks of 500 are normalized by `RowNormalizer`. Mobiles go to E.164 with the organization's default country. Email, length limits, category and custom-field types are checked: options are matched by key or label, dates accept DD/MM/YYYY, YYYY-MM-DD and Excel serial numbers, booleans accept yes/no. Each chunk is stored with its byte offset.
+  - *Finish:* SQL marks duplicates within the file (the first row wins), then rows matching existing leads (deleted ones too), and the import becomes `ready`.
+- **Preview:** counts and paginated rows per status. The mapping can be changed; the prepared file is reused.
+- **Import job (`ImportLeadRows`):** chunks of 500 are written with `INSERT IGNORE` on `(organization_id, mobile_e164)`, then one `UPDATE … JOIN` links each row to its lead. Rows whose lead was created by someone else meanwhile become `duplicate_existing`. Custom values are inserted in bulk. New leads get the default status, the chosen source, assignment state `available`, and `created_by` set to the uploader. At the end, the counters are set, the imported staging rows are deleted, and both files are deleted.
+- **Every job:** runs in the organization's tenant context; holds a per-import cache lock; works for at most `crm.imports.job_seconds` (15) and then re-queues itself; writes each chunk and its cursor in one transaction; re-checks the import's status under a row lock, so a cancel stops it at the next chunk. `failed()` marks the import failed and deletes its files. Leads already created stay.
+- **Who sees what:** `imports.view` shows history and counts only. Row data (sample, preview, problem report) needs `imports.create`, because it can contain any customer in the file; this keeps manager visibility (§5.8) intact.
+- **Problem report:** a streamed CSV with a UTF-8 BOM. It contains the original columns plus the result and problem. Cells starting with `= + - @` are prefixed with `'` (CSV-injection guard). Every download is audited (decision M).
+- **Audit:** `import.uploaded`, `import.mapping_saved`, `import.mapping_reopened`, `import.started`, `import.completed`, `import.cancelled`, `import.failed`, `import.error_report_downloaded`.
+- **Measured end to end** (100k-row XLSX, worker at 128 MB started cron-style with `--stop-when-empty --max-time=50`): upload 5.5 s, validation 3.6 min (4 cron runs), lead creation 65 s (1 cron run), no failed jobs.
+- **Not yet:** lead-timeline entries for imported leads (the lead keeps `lead_import_id`; the Phase 5 timeline shows "imported from …"); a notification to the uploader (Phase 10); hourly cleanup of abandoned imports (§10.2; needs the scheduler).
 
 ### 10.5 Path to VPS/cloud later
 These are `.env` changes, not code changes:

@@ -36,6 +36,7 @@ export type CurrentOrganization = {
 export type FlashMessages = {
     success: string | null;
     error: string | null;
+    warning: string | null;
 };
 
 export type TwoFactorSetupData = {

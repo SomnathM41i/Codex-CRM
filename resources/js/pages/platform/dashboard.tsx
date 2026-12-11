@@ -1,5 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
+import OrganizationController from '@/actions/App/Http/Controllers/Platform/OrganizationController';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import {
     Card,
     CardDescription,
@@ -62,12 +64,19 @@ export default function PlatformDashboard({ totals, organizations }: Props) {
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title="Organizations" />
             <div className="flex h-full flex-1 flex-col gap-4 overflow-x-auto p-4">
-                <div>
-                    <h1 className="text-xl font-semibold">Organizations</h1>
-                    <p className="text-sm text-muted-foreground">
-                        Counts only. Customer records are not visible from the
-                        platform area.
-                    </p>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <h1 className="text-xl font-semibold">Organizations</h1>
+                        <p className="text-sm text-muted-foreground">
+                            Counts only. Customer records are not visible from
+                            the platform area.
+                        </p>
+                    </div>
+                    <Button asChild>
+                        <Link href={OrganizationController.create()}>
+                            New organization
+                        </Link>
+                    </Button>
                 </div>
 
                 <div className="grid auto-rows-min gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -119,7 +128,14 @@ export default function PlatformDashboard({ totals, organizations }: Props) {
                             {organizations.data.map((org) => (
                                 <tr key={org.id} className="border-t">
                                     <td className="px-4 py-2 font-medium">
-                                        {org.name}
+                                        <Link
+                                            href={OrganizationController.edit(
+                                                org.id,
+                                            )}
+                                            className="underline-offset-4 hover:underline"
+                                        >
+                                            {org.name}
+                                        </Link>
                                     </td>
                                     <td className="px-4 py-2 font-mono text-xs">
                                         {org.code}

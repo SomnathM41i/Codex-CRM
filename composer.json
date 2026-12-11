@@ -16,6 +16,7 @@
         "laravel/tinker": "^2.10.1",
         "laravel/wayfinder": "^0.1.9",
         "maatwebsite/excel": "^3.1",
+        "openspout/openspout": "^4.28",
         "propaganistas/laravel-phone": "^6.1",
         "spatie/laravel-permission": "^6.0"
     },

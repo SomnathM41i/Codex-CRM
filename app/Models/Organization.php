@@ -24,9 +24,9 @@ class Organization extends Model
 
     use SoftDeletes;
 
+    /** code and business_type_id are set once by CreateOrganization and never mass assigned. */
     protected $fillable = [
-        'business_type_id', 'name', 'code', 'email', 'phone', 'address',
-        'timezone', 'default_country', 'settings',
+        'name', 'email', 'phone', 'address', 'timezone', 'default_country', 'settings',
     ];
 
     protected static function booted(): void

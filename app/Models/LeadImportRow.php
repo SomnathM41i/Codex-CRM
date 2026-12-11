@@ -16,7 +16,7 @@ class LeadImportRow extends Model
 
     protected $fillable = [
         'lead_import_id', 'row_number', 'raw_data', 'name', 'mobile_raw', 'mobile_e164', 'mobile_country',
-        'email', 'location', 'custom_values', 'status', 'errors', 'lead_id',
+        'email', 'location', 'lead_category_id', 'custom_values', 'status', 'errors', 'lead_id',
     ];
 
     protected function casts(): array

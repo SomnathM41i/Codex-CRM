@@ -17,15 +17,17 @@ class LeadImport extends Model
 
     protected $fillable = [
         'uploaded_by', 'lead_source_id', 'original_filename', 'stored_path', 'file_hash', 'file_type',
-        'status', 'column_mapping', 'total_rows', 'valid_rows', 'imported_count',
+        'csv_delimiter', 'status', 'headers', 'sample_rows', 'column_mapping', 'total_rows', 'valid_rows', 'imported_count',
         'duplicate_in_file_count', 'duplicate_existing_count', 'invalid_count', 'failed_count',
-        'last_processed_row', 'batch_id', 'failure_message', 'started_at', 'completed_at',
+        'last_processed_row', 'prepared_path', 'prepared_offset', 'batch_id', 'failure_message', 'started_at', 'completed_at',
     ];
 
     protected function casts(): array
     {
         return [
             'status' => ImportStatus::class,
+            'headers' => 'array',
+            'sample_rows' => 'array',
             'column_mapping' => 'array',
             'started_at' => 'datetime',
             'completed_at' => 'datetime',

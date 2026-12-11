@@ -20,6 +20,24 @@ final class AuditLogger
     public function __construct(private readonly TenantContext $tenant) {}
 
     /**
+     * Old and new values of the attributes changed on a model that is about to be saved.
+     *
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>}
+     */
+    public static function changes(Model $model): array
+    {
+        $old = [];
+        $new = [];
+
+        foreach (array_keys($model->getDirty()) as $key) {
+            $old[$key] = $model->getOriginal($key);
+            $new[$key] = $model->getAttribute($key);
+        }
+
+        return [$old, $new];
+    }
+
+    /**
      * @param  array<string, mixed>  $oldValues
      * @param  array<string, mixed>  $newValues
      */
