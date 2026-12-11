@@ -164,7 +164,9 @@ class RouteIsolationSweepTest extends TestCase
 
     public function test_area_middleware_is_declared_on_every_route(): void
     {
-        $public = ['/', 'up', 'register', 'login', 'logout', 'forgot-password', 'reset-password', 'reset-password/{token}', 'two-factor-challenge', 'storage/{path}'];
+        $public = ['/', 'up', 'register', 'login', 'logout', 'forgot-password', 'reset-password', 'reset-password/{token}', 'two-factor-challenge', 'storage/{path}',
+            // Deployment console: gated by CRM_DEPLOY_KEY instead of a login (DeployConsoleTest).
+            'deploy', 'deploy/unlock', 'deploy/lock', 'deploy/run/{action}'];
 
         foreach ($this->routes() as $route) {
             $uri = $route->uri();

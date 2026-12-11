@@ -1,8 +1,8 @@
 # Codex CRM – Project Progress
 
 **Last updated:** 2026-12-11
-**Current phase:** Phase 11 – Hardening ✅ + 11b – Landing page, organization self-registration, "Log in as" ✅ complete, **awaiting review before Phase 12**
-**Next phase:** Phase 12 – Shared-hosting deployment package, cron setup, runbook
+**Current phase:** Phase 12 – Deployment console, GitHub deploy branch, runbook ✅ complete, **awaiting review**
+**Next phase:** first live deployment on the shared host (follow DEPLOYMENT.md)
 
 ---
 
@@ -23,7 +23,67 @@
 | 10 | Notifications (database + mail, polling), platform support mode | ✅ Done 2026-12-11 |
 | 11 | Hardening: tenant-isolation sweep, permission tests, load test | ✅ Done 2026-12-11 |
 | 11b | Public landing page, organization self-registration (no platform approval, email verification), Client Admin "Log in as" staff | ✅ Done 2026-12-11 |
-| 12 | Shared-hosting deployment package, cron setup, runbook | Pending |
+| 12 | Shared-hosting deployment: key-protected `/deploy` console, `crm:release` (zip or built `production` branch on GitHub), production `.env` template, scheduler-driven queue, runbook | ✅ Done 2026-12-11 |
+
+---
+
+## Phase 12 – what was delivered (2026-12-11)
+
+Requested: "a deployment UI from where I can run migrations, seeders and everything needed for deployment, reachable with a key set in .env", plus "build the project locally and push it to GitHub, because we deploy on shared hosting". The product owner chose a **separate `production` branch** for the built app.
+
+### Deployment console – `/deploy`
+- **Gate:**
+  - Exists only while `CRM_DEPLOY_KEY` has at least 32 characters; otherwise it returns 404.
+  - The key is typed into a form and never put in a URL. It is compared in constant time.
+  - After 5 wrong keys, the IP is locked out for 15 minutes. The lockout uses the file cache, so it works before the database exists.
+  - A correct key sets an encrypted, HttpOnly, SameSite=Strict cookie, limited to `/deploy` and valid for 30 minutes. The cookie holds a fingerprint of the key, so changing the key ends every unlock, and a random form token that every action must send back.
+  - Pages are `noindex` and `no-store`.
+- **Independent of the rest of the app:** no session, database or Inertia is needed. It is a standalone Blade page with inline styles. It still works on a fresh server with no tables, without `public/build`, and in maintenance mode.
+- **Actions (fixed list; nothing deletes data, no fresh/reset/rollback/wipe):**
+  - Run full deployment: maintenance on → `migrate --force` → `db:seed --force` (reference data only; demo data only when `APP_ENV=local`) → `optimize:clear` → `optimize` → `queue:restart` → maintenance off. It stops at the first failure and leaves maintenance on.
+  - Database: migration status, run migrations, seed reference data.
+  - Caches: rebuild caches, clear caches.
+  - Files: create storage link.
+  - Queue: process queued jobs now, restart workers, retry failed jobs, run the scheduler once.
+  - Maintenance: on, off.
+  - Every action runs in-process (`Artisan::call`), so no shell access is needed. Only one action runs at a time (file lock). The output of each step is shown once after the run.
+- **Health checks:**
+  - Server: PHP version and extensions, `proc_open`, upload limits, writable folders, frontend build, storage link.
+  - Configuration: APP_KEY, environment, debug off, https APP_URL, secure cookies, mail not `log`, config cache, maintenance state.
+  - Database: connection, pending migrations, platform admin present (with a reminder to remove `CRM_PLATFORM_ADMIN_PASSWORD`).
+  - Queue: scheduler heartbeat age, waiting jobs, failed jobs.
+- **Cron line** to paste, built from the server's real path.
+- **Logging:** every unlock, failed key and action goes to `storage/logs/deploy.log` and to the platform audit log (`deploy.unlocked`, `deploy.unlock_failed`, `deploy.ran`).
+
+### Scheduler and queue on shared hosting
+- One cron line (`schedule:run` every minute). The scheduler writes a heartbeat. With `CRM_QUEUE_VIA_SCHEDULER=true` (the default), it also drains the queue each minute: `queue:work --stop-when-empty --max-time=50`, without overlapping.
+
+### Release builder – `php artisan crm:release`
+- Copies only what the server needs, runs `composer install --no-dev --classmap-authoritative`, and checks that the packaged app boots without dev packages.
+- Ships `public/build`, `.env.example` (the production template), a root `.htaccess` fallback and `.gitignore`. It never ships `.env`, tests, `node_modules`, frontend sources, logs or uploads.
+- `--push` commits the build to the **`production`** branch of the same GitHub remote, one commit per release, with history kept, and pushes it. The host pulls that branch (cPanel → Git Version Control). Without `--push` it writes a zip instead (about 13 MB, 10.4k files).
+
+### Files
+- **New:**
+  - `app/Http/Controllers/DeployController.php`
+  - `app/Support/Deploy/{DeployAccess,DeployActions,DeployChecks}.php`
+  - `routes/deploy.php`
+  - `resources/views/deploy/{layout,unlock,console}.blade.php`
+  - `app/Console/Commands/BuildRelease.php`
+  - `.env.production.example`
+  - `DEPLOYMENT.md`
+  - `tests/Feature/Deploy/DeployConsoleTest.php` (11 tests)
+- **Changed:**
+  - `bootstrap/app.php`: deploy routes outside the web group; excepted from maintenance mode.
+  - `config/crm.php`: `deploy.*`, `queue.drain_via_scheduler`.
+  - `routes/console.php`: heartbeat and queue drain.
+  - `.env.example`
+  - `RouteIsolationSweepTest`: the deploy routes are public by design, gated by the key.
+
+### Decisions taken in this phase (defaults; tell me to change any)
+- `storage:link` is not part of the full deployment, because a host that blocks symlinks must not leave the site in maintenance mode. It is a separate button and health check.
+- Seeding from the console runs `DatabaseSeeder`, which never creates demo data outside `APP_ENV=local`.
+- Emptying `CRM_DEPLOY_KEY` (then rebuilding caches) switches the console off between deployments.
 
 ---
 
@@ -711,7 +771,7 @@ Laravel 12.76 · Inertia 2 (laravel 2.0.28 / react 2.3) · React 19 · TypeScrip
 - The expiry job needs the scheduler cron line (`schedule:run` every minute). Without cron, telecallers still lose access on time, because access is checked against the clock, but leads do not reach the review queue.
 - Follow-up reminders need the same cron line; without it no reminders are stored (the Follow-ups page still shows overdue items, since overdue is computed).
 - Lead exports and notification e-mails need a queue worker (the cron queue drain on shared hosting). Without it exports stay *waiting* (marked failed after 2 hours) and e-mails are not sent; in-app notifications still appear.
-- Mail is set to `log` locally; the real SMTP settings are configured at deployment (Phase 12).
+- Mail is set to `log` locally; the real SMTP settings go in the server's `.env` (see `.env.production.example`).
 - Existing reviews in the local database had never been announced; the first `crm:send-review-alerts` run may notify reviewers about them once.
 - `maatwebsite/excel` is now unused (exports use openspout). It can be removed in Phase 12 with your approval.
 - **Team-scoped aggregates** (manager dashboard ~3.5 s, manager reports ~2 s, manager follow-ups for the whole team ~2 s at 400k calls / 120k follow-ups in one team pair). The team of a call or follow-up is only known through its assignment, so every row is joined. Fix when needed: store `team_id` on calls and follow-ups (a schema change; proposed, not done) or summary tables (OPEN-16). All numbers are from a slow local Windows machine, so production MySQL should be faster.
@@ -729,4 +789,8 @@ Laravel 12.76 · Inertia 2 (laravel 2.0.28 / react 2.3) · React 19 · TypeScrip
    - as the platform admin (needs 2FA): **Support access** → open access to the demo organization, look around, end it; then, as the demo Client Admin, see the notification and the `support.*` entries in the **Audit log**.
 2. Product owner reviews Phase 11 and 11b. To try 11b: log out, open http://127.0.0.1:8000/, click **Register**, fill the form, then open the verification link from `storage/logs/laravel.log`. As `admin@demo-matrimony.test` → **Users** → **Log in as** on a telecaller → **Return to my account**.
    Phase 11: Nothing new to click; to re-run the checks: `php artisan test --filter="RouteIsolationSweepTest|PermissionMatrixTest|SecurityHeadersTest"`.
-3. Phase 12 — shared-hosting deployment package, cron setup, runbook (production `.env`: `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=true`, `CRM_HSTS=true` once HTTPS-only).
+3. Product owner reviews Phase 12. To try it locally: open http://127.0.0.1:8000/deploy and enter the `CRM_DEPLOY_KEY` from your local `.env`.
+4. First live deployment: follow `DEPLOYMENT.md` (cPanel Git clone of the `production` branch → `.env` → `/deploy` → cron).
+
+- **Shared-host specifics are still unverified** (OPEN-1). The `/deploy` health checks report them on the real server: PHP version and extensions, `proc_open`, upload limits, cron.
+- The `production` branch on GitHub holds the built app. Never edit it by hand; it is rewritten by `crm:release --push`.

@@ -113,6 +113,23 @@ return [
         'enabled' => (bool) env('CRM_SELF_REGISTRATION', true),
     ],
 
+    // Web deployment console (/deploy). Disabled (404) unless CRM_DEPLOY_KEY is set to a random
+    // string of at least 32 characters, e.g. the output of: php -r "echo bin2hex(random_bytes(24));"
+    'deploy' => [
+        'key' => env('CRM_DEPLOY_KEY'),
+        'min_key_length' => 32,
+        'unlock_minutes' => (int) env('CRM_DEPLOY_UNLOCK_MINUTES', 30),
+        'max_attempts' => 5,
+        'lockout_minutes' => 15,
+    ],
+
+    // Queue on shared hosting: the scheduler starts a short queue drain every minute (needs
+    // proc_open). If the host disables proc_open, set CRM_QUEUE_VIA_SCHEDULER=false and add the
+    // second cron line shown on the deploy console instead.
+    'queue' => [
+        'drain_via_scheduler' => (bool) env('CRM_QUEUE_VIA_SCHEDULER', true),
+    ],
+
     // First platform super admin, created by PlatformAdminSeeder. No default password.
     'platform_admin' => [
         'name' => env('CRM_PLATFORM_ADMIN_NAME', 'Platform Admin'),

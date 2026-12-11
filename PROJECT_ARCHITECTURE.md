@@ -346,6 +346,20 @@ What they see inside a lead they reach through rule 3 only (their team handled i
 - **Self-registration** (`/register`, guest, throttled, honeypot, `crm.registration.enabled`) calls the same `CreateOrganization` action as the platform, with no actor and an unverified admin email. The organization is active at once; the organization area and dashboard require `verified`. Admin- and platform-created accounts are verified on creation.
 - **"Log in as"** (`App\Support\Auth\Impersonation`): the Client Admin's id is stored in the session key `impersonator_id` and the guard logs in as the target. `GuardImpersonation` (web group, after `ResolveTenant`) re-validates the admin on every request and blocks `settings/*` writes and `user/*` (Fortify account endpoints). `AuditLogger` adds `impersonated_by` to every entry. The Login listener ignores these switches. Targets are limited to active, non-Client-Admin users of the admin's own organization; route binding keeps other organizations' users at 404.
 
+### 5.16 Deployment console and releases (Phase 12)
+- **`/deploy`** (`routes/deploy.php`, `DeployController`) is registered through the `then:` callback of `withRouting`, **outside the web group**. Its only middleware are `EncryptCookies`, `AddQueuedCookiesToResponse` and `SecurityHeaders`. Without a session, database or Inertia, it works on a server with no tables yet. `preventRequestsDuringMaintenance` exempts `deploy` and `deploy/*`.
+- **Gate** (`App\Support\Deploy\DeployAccess`):
+  - Exists only with `crm.deploy.key` of at least `min_key_length` characters, compared with `hash_equals`.
+  - Failed attempts are counted per IP in the **file** cache store.
+  - Unlock state lives in an encrypted cookie `{expires, token, key-fingerprint (HMAC of the key with APP_KEY)}` with path `/deploy`, SameSite=Strict and HttpOnly.
+  - Actions require `_deploy_token` to equal the cookie's token. This is CSRF protection without a session.
+- **Actions** (`DeployActions`): a fixed map from name to artisan steps, run with `Artisan::call` (no `proc_open`). The URL segment is only a lookup key. A file-cache lock allows one run at a time. Results go through the file cache (pull-once) for post-redirect-get.
+- **Checks** (`DeployChecks`): read-only, each wrapped so that a failure is a red row, never an error page. Secrets are reported as set or unset only.
+- **Logging:** `storage/logs/deploy.log` always, and `AuditLogger` (organization null) when the database is reachable.
+- **Releases** (`crm:release`):
+  - Stage the needed files, then run `composer install --no-dev` and a boot check.
+  - Then either write a zip, or with `--push` commit to the `production` branch through a separate git dir (`storage/app/releases/production.git`, work tree = staging) and push it to `origin`. The source checkout and `master` are never touched.
+
 ## 6. Database schema
 
 Conventions:
@@ -549,7 +563,7 @@ There is one login (Fortify, with 2FA available for everyone). A database CHECK 
 ```
 Import jobs set their own `$timeout` (300 s) for the single read pass of a large XLSX, so no `--timeout` is needed on this line. Two overlapping drains are safe: each import holds a cache lock while a job works on it.
 
-The second line is only needed if `proc_open` is disabled. Otherwise the scheduler starts the queue drain with `withoutOverlapping`.
+The second line is only needed if `proc_open` is disabled. Otherwise the scheduler starts the queue drain with `withoutOverlapping`. **As implemented (Phase 12):** `CRM_QUEUE_VIA_SCHEDULER=true` (the default) makes `schedule:run` start `queue:work --stop-when-empty --max-time=50 --memory=256 --tries=3` every minute, in the background and without overlapping. A `crm:scheduler-heartbeat` entry writes a timestamp to the file cache, which the `/deploy` health check reads.
 
 | Schedule | Task |
 |---|---|
