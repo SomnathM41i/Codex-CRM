@@ -13,6 +13,7 @@ use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
@@ -36,6 +37,15 @@ class AppServiceProvider extends ServiceProvider
         $this->configureTenancy();
         $this->configureMorphMap();
         PlatformAbility::register();
+
+        // Support mode (decision N): in a read-only tenant context every ability except viewing
+        // and the platform's own abilities is denied, whatever the policy would say.
+        Gate::before(function (mixed $user, string $ability): ?bool {
+            return app(TenantContext::class)->isReadOnly()
+                && ! str_starts_with($ability, 'view')
+                && ! str_starts_with($ability, 'platform.')
+                ? false : null;
+        });
     }
 
     /**
@@ -44,8 +54,10 @@ class AppServiceProvider extends ServiceProvider
      */
     protected function configureTenancy(): void
     {
-        Event::listen(JobProcessing::class, fn () => app(TenantContext::class)->clear());
-        Event::listen(JobProcessed::class, fn () => app(TenantContext::class)->clear());
+        // Not for "sync" jobs: they run inside the caller (e.g. a notification stored during a
+        // request) and must not wipe the caller's context; TenantAware jobs restore it themselves.
+        Event::listen(JobProcessing::class, fn (JobProcessing $event) => $event->connectionName === 'sync' ? null : app(TenantContext::class)->clear());
+        Event::listen(JobProcessed::class, fn (JobProcessed $event) => $event->connectionName === 'sync' ? null : app(TenantContext::class)->clear());
     }
 
     /**

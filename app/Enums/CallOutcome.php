@@ -18,4 +18,7 @@ enum CallOutcome: string
     case InvalidNumber = 'invalid_number';
     case Interested = 'interested';
     case NotInterested = 'not_interested';
+
+    /** Outcomes where the customer was reached (reports: "connected calls"). */
+    public const CONNECTED = ['answered', 'interested', 'not_interested'];
 }

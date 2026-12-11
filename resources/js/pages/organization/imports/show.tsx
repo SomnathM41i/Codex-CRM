@@ -9,6 +9,7 @@ import {
 import type { FormEvent } from 'react';
 import { useEffect, useState } from 'react';
 import ImportController from '@/actions/App/Http/Controllers/Organization/ImportController';
+import LeadController from '@/actions/App/Http/Controllers/Organization/LeadController';
 import { FormField, FormSection } from '@/components/form-field';
 import InputError from '@/components/input-error';
 import { PageBody, PageHeader } from '@/components/page-header';
@@ -154,7 +155,15 @@ export default function ImportShow({
                         <AlertDescription>
                             They are in the lead pool with the default status,
                             ready to be assigned. Rows that were not imported
-                            are listed below.
+                            are listed below.{' '}
+                            <Link
+                                href={LeadController.index({
+                                    query: { import: item.id },
+                                })}
+                                className="underline underline-offset-4"
+                            >
+                                See the imported leads
+                            </Link>
                         </AlertDescription>
                     </Alert>
                 )}

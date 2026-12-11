@@ -116,9 +116,15 @@ class UserController extends Controller
 
     public function deactivate(ReasonRequest $request, User $user, ChangeUserStatus $status): RedirectResponse
     {
-        $status->deactivate($request->user(), $user, $request->string('reason')->toString());
+        $moved = $status->deactivate($request->user(), $user, $request->string('reason')->toString());
 
-        return back()->with('success', __(':name is deactivated and was signed out.', ['name' => $user->name]));
+        $redirect = back()->with('success', __(':name is deactivated and was signed out.', ['name' => $user->name]));
+        $notes = array_filter([
+            $moved['reviews'] > 0 ? trans_choice(':count assigned lead went to the review queue.|:count assigned leads went to the review queue.', $moved['reviews']) : null,
+            $moved['returned'] > 0 ? trans_choice(':count allocated lead went back to the pool.|:count allocated leads went back to the pool.', $moved['returned']) : null,
+        ]);
+
+        return $notes === [] ? $redirect : $redirect->with('warning', implode(' ', $notes));
     }
 
     public function reactivate(ReasonRequest $request, User $user, ChangeUserStatus $status): RedirectResponse

@@ -2,6 +2,7 @@
 
 namespace App\Actions\Users;
 
+use App\Actions\Assignments\EndUserAssignments;
 use App\Enums\UserStatus;
 use App\Models\User;
 use App\Support\Audit\AuditLogger;
@@ -12,17 +13,21 @@ use Illuminate\Validation\ValidationException;
 /**
  * Deactivates or reactivates a user. Deactivation signs them out everywhere (User model event
  * → SessionTerminator). Their history keeps them as its author; team memberships stay as
- * history. Moving a deactivated telecaller's open assignments to the review queue is added
- * with the assignment engine (Phase 7, decision H).
+ * history. Their active telecaller assignments go to the review queue and their manager
+ * allocations back to the pool, in the same transaction (decision H, OPEN-3).
  */
 final class ChangeUserStatus
 {
     public function __construct(
         private readonly PrivilegeGuard $guard,
         private readonly AuditLogger $audit,
+        private readonly EndUserAssignments $assignments,
     ) {}
 
-    public function deactivate(User $actor, User $user, string $reason): void
+    /**
+     * @return array{reviews: int, returned: int} leads sent to review / back to the pool
+     */
+    public function deactivate(User $actor, User $user, string $reason): array
     {
         if ($actor->is($user)) {
             throw ValidationException::withMessages(['reason' => __('You cannot deactivate your own account.')]);
@@ -30,12 +35,14 @@ final class ChangeUserStatus
 
         $this->guard->assertCanManageUser($actor, $user, 'reason');
 
-        DB::transaction(function () use ($actor, $user, $reason) {
+        return DB::transaction(function () use ($actor, $user, $reason) {
             if ($this->guard->isClientAdmin($user)) {
                 $this->guard->assertKeepsAnActiveClientAdmin($user, 'reason');
             }
 
             $this->change($user, UserStatus::Active, UserStatus::Inactive, $reason, $actor);
+
+            return $this->assignments->forDeactivatedUser($actor, $user, $reason);
         });
     }
 

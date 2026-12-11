@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import OrganizationController from '@/actions/App/Http/Controllers/Platform/OrganizationController';
+import SupportSessionController from '@/actions/App/Http/Controllers/Platform/SupportSessionController';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -8,6 +9,7 @@ import {
     CardHeader,
     CardTitle,
 } from '@/components/ui/card';
+import { usePermissions } from '@/hooks/use-permissions';
 import AppLayout from '@/layouts/app-layout';
 import { dashboard } from '@/routes/platform';
 import type { BreadcrumbItem } from '@/types';
@@ -53,6 +55,7 @@ const statusVariant = {
 } as const;
 
 export default function PlatformDashboard({ totals, organizations }: Props) {
+    const { canPlatform } = usePermissions();
     const stats = [
         { label: 'Organizations', value: totals.organizations },
         { label: 'Active organizations', value: totals.active_organizations },
@@ -136,6 +139,23 @@ export default function PlatformDashboard({ totals, organizations }: Props) {
                                         >
                                             {org.name}
                                         </Link>
+                                        {canPlatform(
+                                            'platform.support.access',
+                                        ) && (
+                                            <Link
+                                                href={SupportSessionController.index(
+                                                    {
+                                                        query: {
+                                                            organization:
+                                                                org.id,
+                                                        },
+                                                    },
+                                                )}
+                                                className="ml-2 text-xs font-normal text-muted-foreground underline-offset-4 hover:underline"
+                                            >
+                                                Support access
+                                            </Link>
+                                        )}
                                     </td>
                                     <td className="px-4 py-2 font-mono text-xs">
                                         {org.code}

@@ -248,7 +248,99 @@ A manager can see a lead if **any** of these is true:
 
 What they see inside a lead they reach through rule 3 only (their team handled it in the past, but it's now with another team) is **[OPEN-6]**. Recommendation: the full history up to the point the lead left their team, plus everything created under their team's assignments, but not records created later under other teams.
 
+**As implemented (Phase 5):** `LeadTimelineQuery` applies this recommendation. For a Team-scope manager whose teams are not the lead's current team, allocation holder or open review, activities are limited to `team_id IN (my teams) OR created_at <= MAX(COALESCE(ended_at, NOW()))` of their teams' assignments of the lead. The lead page shows a note when history is cut.
+
+### 5.9 Lead management (as implemented in Phase 5)
+- **Field rights** are decided in one place, `LeadFieldAccess`: identity needs `leads.update_identity`; details need `leads.update`; status and temperature need `leads.update` or an active working assignment (`LeadPolicy::updateWorkingDetails`); custom fields follow `telecaller_access` for working telecallers. `LeadRequest` validates and passes on only allowed keys.
+- **`UpdateLead`** locks the lead row and applies identity, details, custom fields, temperature and status, in that order. Status goes last because a won/lost stage calls `CloseLead` inside the same transaction. Every real change writes a timeline entry; identity changes also write `lead.identity_updated` to the audit log. A unique-key race on the mobile number becomes the normal duplicate error.
+- **`CloseLead`** (Phase 7 scope, done early) closes the open assignment or allocation (`lead_converted` / `lead_lost`) and open reviews, cancels pending follow-ups (`lead_closed`, OPEN-8), and sets `closed_at`, `converted_at`, `assignment_state = closed` and `current_assignment_id = NULL`. Closed leads refuse status changes until reopening exists (Phase 7).
+- **Unreachable leads answer 404.** The form requests check `view` in `authorize()`, before validation runs.
+- **Corrections**: `RequestCorrection` normalises the proposal and checks for duplicates up front; it allows one pending request per lead and field, under a lead row lock. `ReviewCorrection` locks the request, refuses self-review, applies the change through `UpdateLead` (so history, audit and duplicate checks run again), and writes `correction.approved` / `correction.rejected` to the audit log.
+- **Lists** are built by `LeadListQuery` on top of `VisibleLeadsQuery`. A custom-field filter is an `EXISTS` subquery on `lead_custom_field_values` for filterable fields the user can see.
+
+### 5.10 Assignment engine (as implemented in Phase 6)
+- **`AssignmentAuthority`** is the only place that decides who may hand out leads and to whom (see the table in PROJECT_PROGRESS.md, Phase 6). Recipients are always looked up from its lists; request ids are never trusted. Support sessions are read-only, so they cannot assign.
+- **`AssignLeads`** handles assign, allocate and distribute in selection, quantity and round-robin mode; one action is one `lead_assignment_batches` row.
+  1. Candidate ids come from `VisibleLeadsQuery` (selection) or `LeadListQuery` with the user's filters (quantity), narrowed to the source state: `available` for the pool, or `allocated` with an open allocation to the actor for distribution. They are read in id order with a cursor.
+  2. Each chunk of `crm.assignments.chunk_size` (500) runs in its own transaction:
+     - `SELECT … FOR UPDATE SKIP LOCKED`, re-checking the state;
+     - close the allocation being distributed, **before** inserting, because of the one-open-assignment rule;
+     - bulk `INSERT` the assignments;
+     - `UPDATE leads JOIN lead_assignments` to set the pointer and state;
+     - set-based follow-up transfer (`FollowupTransfer`);
+     - bulk `INSERT` of timeline entries.
+  3. One audit entry per action: `leads.assigned` or `leads.allocated`.
+  4. Measured: 5,000 leads in 4.3 s. The per-action cap is `crm.assignments.max_leads_per_action` (5,000). No queue is used.
+- **Per-lead actions** (`ExtendAssignment`, `RevokeAssignment`, `ReassignLead`, `ReturnAllocation`) lock the lead row, then its current assignment, re-check the state, and fail with "reload the page" if someone else changed it first. Each writes one timeline entry and one audit entry.
+- **Revoke destinations:**
+  - review: a pending `lead_reviews` row (trigger `revoked`, team = the assignment's snapshot), lead `pending_review`;
+  - hold: the review is created `on_hold`, `held_by` = the revoker;
+  - pool: lead `available`, pointer cleared.
+  For review and hold the pointer stays on the ended assignment, which carries the team snapshot.
+- **Round-robin**: telecallers of the team in user-id order, starting after `teams.rr_last_user_id`, which is updated after the action.
+
+### 5.11 Expiry and review queue (as implemented in Phase 7)
+- **`ExpireAssignments::chunk()`**, run by `crm:process-assignments` per organization:
+  - `SELECT … FROM leads JOIN lead_assignments … FOR UPDATE SKIP LOCKED` over active telecaller assignments past `expires_at`, re-checked;
+  - then set-based updates: assignment → `expired_pending_review` (`end_reason` expired, `ended_at`), bulk `INSERT` of reviews (team = snapshot), lead → `pending_review`, and system timeline entries (`user_id` NULL);
+  - the transaction retries up to 3 times on deadlock. The lead's pointer stays on the expired assignment.
+- **Review decisions** (`ReassignFromReview`, `HoldReview` hold/release, `ReturnReviewToPool`) lock lead, then review, and refuse a review that is no longer pending or on hold. Deciding settles an `expired_pending_review` assignment to `expired_reviewed`. This must happen before a new assignment is inserted, because that status counts as open for the one-open-assignment rule.
+- **Who reviews**: `AssignmentAuthority::reviews()` and `canReview()`. `reviews.manage.all` covers every review, including team NULL; `reviews.manage.team` covers reviews whose team is one they manage now. Reassigning also needs assignment rights, because recipients come from `telecallers()`.
+- **Reopen** (OPEN-8) creates a review with trigger `reopened`, status `on_hold`, `assignment_id` NULL (now nullable), and the team chosen as described in PROJECT_PROGRESS.md. The lead's pointer is cleared and `held_by` is set to the reopener.
+- **People leaving**: `EndUserAssignments` is called from `ChangeUserStatus::deactivate` and `RemoveTeamMember`, in the same transaction.
+
+### 5.12 Calls, notes and follow-ups (as implemented in Phase 8)
+- **Access:**
+  - `LeadPolicy::logCommunication`, checked in the form requests (an invisible lead returns 404 before validation);
+  - checked again inside the transaction, after `SELECT … FOR UPDATE` on the lead (`LocksLeadForCommunication`). Revoke and expiry lock the same row, so they serialize with logging.
+- **Calls** (`LogCall`):
+  - `user_id` is always the actor; `assignment_id` is the lead's current assignment pointer;
+  - `last_contacted_at` only moves forward;
+  - optionally completes one pending follow-up of the same lead (`lead_call_id` set) and schedules the next, all in one transaction.
+- **Notes** (`AddNote`) are insert-only. A correction is a new row with `corrects_note_id`, which must belong to the same lead; the activity is `note_corrected`. There are no update or delete routes.
+- **Follow-ups:**
+  - `ScheduleFollowup` sets `assigned_to` to the active telecaller assignment's assignee, otherwise the actor. `assignment_id` is that active telecaller assignment or NULL; `origin_assignment_id` is the lead's pointer.
+  - `CloseFollowup` handles complete, cancel and reschedule. Reschedule is cancel (`cancel_reason = rescheduled`) plus a new follow-up, because `scheduled_at` and `notes` are immutable.
+  - Closed leads refuse scheduling.
+  - `NextFollowup::refresh()` recomputes `leads.next_followup_at` (the earliest pending) in the same transaction.
+- **Times:** forms send `datetime-local` values, which are read in the organization's timezone and stored in UTC.
+- **History window:** `LeadTimelineQuery::cutoff()` also limits calls, notes and follow-ups for a manager whose team no longer has the lead (OPEN-6).
+- **Work list** (`FollowupController::index`):
+  - every query is limited to `VisibleLeadsQuery::for(user)`;
+  - *mine* means `assigned_to = user`;
+  - *parked* means pending follow-ups on leads with an open review in `AssignmentAuthority::reviews(user)`;
+  - today's bounds are computed in the organization's timezone.
+- **Reminders:**
+  - `crm:send-followup-reminders` runs every 5 minutes. It finds organizations without a tenant, then works inside each one.
+  - `SendFollowupReminders` locks a batch of rows (`reminder_batch`, 1000), marks them, then notifies. Recipients come from `FollowupRecipients` (§5.7: reviewers for parked follow-ups).
+  - Users are not tenant-scoped, so recipient lookups filter `organization_id` explicitly.
+
+### 5.13 Dashboards, reports and exports (as implemented in Phase 9)
+- **Report scope** (`ReportAccess` → `ReportScope`): widest of `reports.organization` (everyone; optional team filter), `reports.team` (the teams the user manages now; filter limited to those) and `reports.own` (the user alone). A team id in the request can only narrow the scope. Fails closed (inactive user, wrong tenant → nothing).
+- **Periods** (`ReportPeriod`): whole days in the organization's timezone, queried as UTC `[start, end)`. Default: month to date. Maximum `crm.reports.max_range_days` (366).
+- **PerformanceReport** (aggregates only, plain query builder with explicit `organization_id` filters):
+  - assigned = telecaller assignments started; calls / connected (`CallOutcome::CONNECTED`) / talk time by caller; follow-ups completed by completer; overdue now by current owner; converted / lost from `closed` timeline entries;
+  - team scoping uses the team recorded on the assignment the work happened under (`lead_assignments.team_id`, `lead_activities.team_id`), so managers see work done for their teams only (OPEN-6 rule);
+  - conversions are credited to the telecaller of the current assignment at closing, else the closer; distinct leads.
+- **PipelineReport:** leads created in the period by status / stage / source / temperature. Organization level: all leads (or `VisibleLeadsQuery::underTeams()` for one team); team level: `underTeams(managed teams, + own allocations)`; own level: none.
+- **DashboardQuery:** blocks per permission (own work for `leads.work`; scope totals and leaderboard for organization/team report levels; review and correction queue counts).
+- **Exports (decision M):**
+  - `ExportAccess::scope()`: `exports.organization` → organization, `exports.team` → team, otherwise none; always none in a read-only (support) tenant context. Checked at request, in the job, and at every download.
+  - Lead export = `LeadListQuery` (so `VisibleLeadsQuery`) with whitelisted filter keys; team scope adds `underTeams(managedTeamIds, user)`.
+  - `RequestLeadExport`: per-user lock; max `max_open_per_user` waiting; counts rows first and refuses 0 or more than `max_rows` (no silent truncation); creates `data_exports` (pending) and audits `export.requested`; queues `GenerateLeadExport`.
+  - `GenerateLeadExport` (TenantAware, 1 try, 300 s): re-checks the requester, never widens scope, writes CSV/XLSX with openspout in `chunk_size` chunks to `exports/{org}/{uuid}.{ext}` on the private disk, sets `expires_at` (+`expires_hours`), audits `export.completed` / `export.failed`.
+  - Download: requester only (others 404), still permitted, completed and unexpired; increments `download_count`, audits `export.downloaded`.
+  - The report CSV is streamed directly but also logged as a `data_exports` row (`performance_report`) and audited.
+  - `crm:prune-exports` (hourly): expired → file deleted, status `expired`; pending/processing older than `stale_minutes` → `failed`.
+
 ---
+
+### 5.14 Hardening and performance (as implemented in Phase 11)
+- **Visibility query shape.** `VisibleLeadsQuery` expresses each rule as an uncorrelated subquery on an indexed table: allocation → `leads.id IN (lead_assignments by assignee)`; team → `leads.id IN (lead_assignments by organization_id, team_id)` and `IN (lead_reviews …)`; telecaller → `leads.current_assignment_id IN (active, unexpired telecaller assignments of the user)`. Rules are OR-ed only when there is more than one. Every subquery also filters `organization_id`, on top of the outer `leads.organization_id` filter and the global scope.
+- **Report aggregates** join `lead_assignments` only when the scope is a team. Three aggregates carry `USE INDEX` hints (period-bounded indexes), because MySQL otherwise picks group-ordered indexes that scan all history.
+- **Isolation guard rails in tests.** The route table itself is swept: every organization route with a record parameter is called by another organization's admin with real foreign ids (must be 403/404, with no row changed in the victim organization); area middleware is asserted on every route; and a role × page matrix is both derived from each route's middleware and pinned per default role.
+- **Security headers** (`SecurityHeaders`, web group): nosniff, `X-Frame-Options: DENY`, `strict-origin-when-cross-origin`, `Permissions-Policy`, COOP `same-origin`, CSP `frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`. HSTS only over HTTPS with `crm.security.hsts`.
+- **Measured scale:** 200k leads, 400k calls, 500k timeline entries in one organization. Telecaller pages 0.1–0.26 s, admin pages ≤ 1.5 s, and team-scoped manager aggregates 2–3.5 s; the next step there is `team_id` on calls and follow-ups, or summary tables (OPEN-16).
 
 ## 6. Database schema
 
@@ -421,6 +513,12 @@ There is one login (Fortify, with 2FA available for everyone). A database CHECK 
   - Exports are disabled.
   - Every page view writes an `audit_logs` row linked to the session.
 - Support sessions are listed in the organization's own audit log, visible to its Client Admin. **[OPEN-14]**
+- **As implemented (Phase 10):**
+  - Support is a **separate area** (`/platform/support/{session}/…`, `SupportViewController`), not the client's screens: overview (profile, numbers, teams, lead configuration), users, imports + audit log (actions only), and a one-lead lookup by exact ID or mobile with masked contact details and event-only history. No lead lists, call/note text, exports or writes.
+  - `StartSupportSession` (ability `platform.support.access`, reason ≥ 10 chars, optional ticket): ends the user's previous open session, creates `support_sessions` (`crm.support.session_minutes`, 60), audits `support.started` for the organization, notifies its audit viewers (always e-mailed).
+  - `EnterSupportSession` middleware (`support`): owner only (404), open only (else redirect), GET/HEAD only (403); sets `TenantContext` read-only with the session id; audits `support.viewed` (route + query) linked to the session; shares `support` (organization, expiry) with the page.
+  - Read-only enforcement: no write routes; `BelongsToOrganization` refuses create/update/delete in a read-only context; `Gate::before` denies every ability not starting with `view` or `platform.` while read-only.
+  - `EndSupportSession`: `ended_at` + `support.ended`.
 
 ---
 
@@ -451,10 +549,11 @@ The second line is only needed if `proc_open` is disabled. Otherwise the schedul
 
 | Schedule | Task |
 |---|---|
-| every minute | `ExpireAssignments` (in-process, time-budgeted to ~40 s, batches of 500) |
-| every 5 min | Expiry warnings, follow-up reminders, overdue notices |
-| hourly | Stale import cleanup, expired support sessions closed |
-| daily | Lead/assignment consistency check, prune import rows, prune old notifications, delete expired export files, retention purge (§11) |
+| every minute | `crm:process-assignments`: `ExpireAssignments` (in-process, 45 s budget, batches of 500), then expiry warnings (`SendExpiryWarnings`). **Implemented in Phase 7.** |
+| every 5 min | `crm:send-review-alerts`: tells reviewers about leads newly in the review queue, once each, grouped per reviewer. **Implemented in Phase 10.** |
+| every 5 min | `crm:send-followup-reminders`: due-soon reminders (organization setting `followup_reminder_minutes`; 0 = off) and overdue notices (after `overdue_grace_minutes`), each once per follow-up, grouped per person. **Implemented in Phase 8.** |
+| hourly | `crm:prune-exports`: expired export files deleted, unfinished exports failed. **Implemented in Phase 9.** Stale import cleanup, expired support sessions closed (later phases) |
+| daily | `crm:prune-notifications` (02:30; read after 90 days, all after 180). **Implemented in Phase 10.** Lead/assignment consistency check, prune import rows, retention purge (§11) — later phases |
 
 ### 10.3 Queue job design rules
 - Each job performs ≤ ~20 s of work and is **idempotent** (safe to retry).
@@ -508,7 +607,14 @@ These are `.env` changes, not code changes:
 ---
 
 ## 11. Notifications, retention, timezones, phones
-- **Notifications:** Laravel Notifications on the `database` and `mail` channels, queued and dispatched after commit. Bulk events produce one notification per user per batch. The UI polls the unread count every 60 s (Inertia v3 polling).
+- **Notifications:** Laravel Notifications on the `database` and `mail` channels, queued and dispatched after commit. Bulk events produce one notification per user per batch. The UI polls the unread count every 60 s.
+- **As implemented (Phase 10):**
+  - `CrmNotification` base: `ShouldQueue`, `afterCommit()`; `database` always, on the `sync` connection (`viaConnections`) so the bell is immediate; `mail` when `NotificationPreferences::wantsMail()` (per-type user choice in `users.notification_preferences`, defaults in `NotificationTypes`; `support_access` is always mailed), through the queue.
+  - Stored data holds counts, ids, file names and times only. `NotificationPresenter` turns it into title, body and link for the bell, the page and e-mail.
+  - `Notify::users()` sends only to active users of the notification's own organization (explicit `organization_id` filter).
+  - Types: `leads_assigned`, `assignments_expiring`, `followups_due_soon`, `followups_overdue`, `reviews_waiting` (cron, `lead_reviews.notified_at`), `correction_reviewed`, `import_finished`, `export_finished`, `support_access`.
+  - Bell: shared prop `notifications.unread`, then `GET /notifications/summary` (JSON, throttled) every `poll_seconds` while the tab is visible; `GET /notifications/{id}/open` marks read and redirects (own notifications only; others 404).
+  - Queue tenancy: the `JobProcessing` / `JobProcessed` context reset applies only to non-`sync` connections, so an in-process job (such as storing a notification) never clears the caller's tenant context.
 - **Retention:**
   - Active organizations keep everything.
   - Leads are soft-deleted (admin only), and a soft-deleted mobile still blocks duplicates.

@@ -11,8 +11,10 @@ use App\Models\CustomFieldDefinition;
 use App\Models\LeadImport;
 use App\Models\LeadImportRow;
 use App\Models\LeadStatus;
+use App\Notifications\ImportFinished;
 use App\Support\Audit\AuditLogger;
 use App\Support\Imports\ImportFiles;
+use App\Support\Notifications\Notify;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -189,6 +191,9 @@ class ImportLeadRows extends ImportJob
             ]);
 
             $import->setRawAttributes($locked->getAttributes(), true);
+
+            Notify::users((int) $locked->uploaded_by, new ImportFinished((int) $locked->organization_id, (int) $locked->id, (string) $locked->original_filename, false,
+                (int) $locked->imported_count, (int) $locked->total_rows - (int) $locked->imported_count));
         });
 
         // The leads now hold this data; keep only the problem rows (error report).

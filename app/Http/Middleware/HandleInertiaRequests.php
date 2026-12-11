@@ -56,6 +56,9 @@ class HandleInertiaRequests extends Middleware
                 'error' => $request->session()->get('error'),
                 'warning' => $request->session()->get('warning'),
             ],
+            'notifications' => $user instanceof User
+                ? ['unread' => $user->unreadNotifications()->count(), 'poll' => (int) config('crm.notifications.poll_seconds')]
+                : null,
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
     }

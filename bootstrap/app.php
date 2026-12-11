@@ -3,9 +3,11 @@
 use App\Http\Middleware\EnsureAccountActive;
 use App\Http\Middleware\EnsureOrganizationUser;
 use App\Http\Middleware\EnsurePlatformUser;
+use App\Http\Middleware\EnterSupportSession;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\ResolveTenant;
+use App\Http\Middleware\SecurityHeaders;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -35,11 +37,13 @@ return Application::configure(basePath: dirname(__DIR__))
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
+            SecurityHeaders::class,
         ]);
 
         $middleware->alias([
             'organization' => EnsureOrganizationUser::class,
             'platform' => EnsurePlatformUser::class,
+            'support' => EnterSupportSession::class,
             'permission' => PermissionMiddleware::class,
         ]);
     })

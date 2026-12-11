@@ -14,4 +14,6 @@ enum ReviewTrigger: string
     case Expired = 'expired';
     case Revoked = 'revoked';
     case UserDeactivated = 'user_deactivated';
+    // A closed lead reopened by a reviewer (OPEN-8): no assignment ended.
+    case Reopened = 'reopened';
 }

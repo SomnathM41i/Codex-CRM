@@ -88,6 +88,24 @@ class LeadFollowup extends Model
         return $this->belongsTo(User::class, 'assigned_to');
     }
 
+    /** @return BelongsTo<User, $this> */
+    public function completer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function canceller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
+    }
+
+    /** @return BelongsTo<LeadCall, $this> */
+    public function call(): BelongsTo
+    {
+        return $this->belongsTo(LeadCall::class, 'lead_call_id');
+    }
+
     /** @return HasMany<LeadFollowupTransfer, $this> */
     public function transfers(): HasMany
     {

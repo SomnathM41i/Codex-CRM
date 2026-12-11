@@ -51,6 +51,32 @@ class LeadPolicy
             && $this->visibleLeads->canSee($user, $lead);
     }
 
+    /**
+     * Status, temperature and custom fields: anyone who may update the lead, and the telecaller
+     * working it right now (decision L: they still cannot touch identity fields).
+     */
+    public function updateWorkingDetails(User $user, Lead $lead): bool
+    {
+        return $this->update($user, $lead)
+            || ($this->writable($user) && $this->visibleLeads->isWorking($user, $lead));
+    }
+
+    /** Ask a reviewer to change an identity or read-only field (decision L). */
+    public function requestCorrection(User $user, Lead $lead): bool
+    {
+        return $this->writable($user)
+            && $user->checkPermissionTo('corrections.request')
+            && $this->visibleLeads->isWorking($user, $lead);
+    }
+
+    /** Approve or reject correction requests on this lead. */
+    public function reviewCorrections(User $user, Lead $lead): bool
+    {
+        return $this->writable($user)
+            && $user->checkPermissionTo('corrections.review')
+            && $this->visibleLeads->canSee($user, $lead);
+    }
+
     public function delete(User $user, Lead $lead): bool
     {
         return $this->writable($user)

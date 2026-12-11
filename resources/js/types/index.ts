@@ -3,3 +3,8 @@ export type * from './navigation';
 export type * from './ui';
 export type * from './pagination';
 export type * from './imports';
+export type * from './leads';
+export type * from './assignments';
+export type * from './communications';
+export type * from './reports';
+export type * from './notifications';

@@ -28,6 +28,7 @@ class LeadReview extends Model
             'trigger' => ReviewTrigger::class,
             'status' => ReviewStatus::class,
             'decided_at' => 'datetime',
+            'notified_at' => 'datetime',
         ];
     }
 

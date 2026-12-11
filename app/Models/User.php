@@ -88,6 +88,7 @@ class User extends Authenticatable
             'status' => UserStatus::class,
             'deactivated_at' => 'datetime',
             'last_login_at' => 'datetime',
+            'notification_preferences' => 'array',
         ];
     }
 

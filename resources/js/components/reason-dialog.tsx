@@ -25,6 +25,7 @@ export function ReasonDialog({
     url,
     confirmLabel,
     destructive = false,
+    method = 'post',
 }: {
     trigger: ReactNode;
     title: string;
@@ -32,13 +33,14 @@ export function ReasonDialog({
     url: string;
     confirmLabel: string;
     destructive?: boolean;
+    method?: 'post' | 'delete';
 }) {
     const [open, setOpen] = useState(false);
     const form = useForm({ reason: '' });
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
-        form.post(url, {
+        form.submit(method, url, {
             preserveScroll: true,
             onSuccess: () => {
                 form.reset();

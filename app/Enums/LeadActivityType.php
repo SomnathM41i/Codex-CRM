@@ -33,6 +33,7 @@ enum LeadActivityType: string
     case AssignmentExpired = 'assignment_expired';
     case Reassigned = 'reassigned';
     case PutOnHold = 'put_on_hold';
+    case HoldReleased = 'hold_released';
     case ReturnedToPool = 'returned_to_pool';
 
     // Communication

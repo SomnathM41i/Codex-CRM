@@ -5,8 +5,10 @@ namespace App\Jobs\Imports;
 use App\Enums\ImportStatus;
 use App\Jobs\Concerns\TenantAware;
 use App\Models\LeadImport;
+use App\Notifications\ImportFinished;
 use App\Support\Audit\AuditLogger;
 use App\Support\Imports\ImportFiles;
+use App\Support\Notifications\Notify;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -86,6 +88,7 @@ abstract class ImportJob implements ShouldQueue
     {
         $import->fill(['status' => ImportStatus::Failed, 'failure_message' => $message, 'completed_at' => now()])->save();
         app(AuditLogger::class)->record('import.failed', $import, [], ['message' => $message]);
+        Notify::users((int) $import->uploaded_by, new ImportFinished((int) $import->organization_id, (int) $import->id, (string) $import->original_filename, true, message: $message));
         ImportFiles::delete($import);
     }
 }
